@@ -139,141 +139,141 @@ public class Consume extends AbstractKinesis implements RunnableTask<Consume.Out
         long startedAt = System.nanoTime();
         var rStream = runContext.render(this.streamName).as(String.class).orElseThrow();
 
-        KinesisClient client = client(runContext);
+        try (var client = client(runContext)) {
+            var shards = listShards(rStream, client::listShards);
+            var startingPositions = startingPositionPerShard == null ? Map.<String, String> of() : startingPositionPerShard;
+            var rIteratorType = runContext.render(iteratorType).as(IteratorType.class).orElse(IteratorType.LATEST);
+            var pollStartedAt = Instant.now().minus(Duration.ofSeconds(2));
 
-        var shards = listShards(rStream, client::listShards);
-        var startingPositions = startingPositionPerShard == null ? Map.<String, String> of() : startingPositionPerShard;
-        var rIteratorType = runContext.render(iteratorType).as(IteratorType.class).orElse(IteratorType.LATEST);
-        var pollStartedAt = Instant.now().minus(Duration.ofSeconds(2));
+            File outFile = runContext.workingDir().createTempFile(".ion").toFile();
 
-        File outFile = runContext.workingDir().createTempFile(".ion").toFile();
-        BufferedOutputStream output = new BufferedOutputStream(new FileOutputStream(outFile));
+            int consumed = 0;
+            var lastSequence = new HashMap<String, String>();
+            var resumePositionPerShard = new HashMap<String, String>();
+            var rMaxDuration = Instant.now().plus(runContext.render(maxDuration).as(Duration.class).orElse(Duration.ofSeconds(30)));
+            var rMaxRecords = runContext.render(maxRecords).as(Integer.class).orElse(Integer.MAX_VALUE);
+            var rPollDuration = runContext.render(pollDuration).as(Duration.class).orElse(Duration.ofSeconds(1));
 
-        int consumed = 0;
-        var lastSequence = new HashMap<String, String>();
-        var resumePositionPerShard = new HashMap<String, String>();
-        var rMaxDuration = Instant.now().plus(runContext.render(maxDuration).as(Duration.class).orElse(Duration.ofSeconds(30)));
-        var rMaxRecords = runContext.render(maxRecords).as(Integer.class).orElse(Integer.MAX_VALUE);
-        var rPollDuration = runContext.render(pollDuration).as(Duration.class).orElse(Duration.ofSeconds(1));
-
-        var preferredIndex = new HashMap<String, Integer>();
-        for (var i = 0; i < preferredShardOrder.size(); i++) {
-            preferredIndex.put(preferredShardOrder.get(i), i);
-        }
-
-        var cursors = new ArrayList<ShardCursor>(shards.size());
-        for (var shard : shards) {
-            var shardStart = buildShardIterator(runContext, client, rStream, shard, startingPositions.get(shard.shardId()));
-            cursors.add(new ShardCursor(shard, shardStart.iterator(), shardStart.startingPosition()));
-        }
-        cursors.sort(Comparator.comparingInt(cursor -> preferredIndex.getOrDefault(cursor.shard.shardId(), -1)));
-
-        var cursorByShardId = new HashMap<String, ShardCursor>();
-        for (var cursor : cursors) {
-            cursorByShardId.put(cursor.shard.shardId(), cursor);
-        }
-
-        while (true) {
-            var readableShards = 0;
-            for (var cursor : cursors) {
-                if (isReadable(cursor, cursorByShardId)) {
-                    readableShards++;
-                }
+            var preferredIndex = new HashMap<String, Integer>();
+            for (var i = 0; i < preferredShardOrder.size(); i++) {
+                preferredIndex.put(preferredShardOrder.get(i), i);
             }
 
-            if (readableShards == 0 || isStopped.get() || consumed >= rMaxRecords) {
-                break;
+            var cursors = new ArrayList<ShardCursor>(shards.size());
+            for (var shard : shards) {
+                var shardStart = buildShardIterator(runContext, client, rStream, shard, startingPositions.get(shard.shardId()));
+                cursors.add(new ShardCursor(shard, shardStart.iterator(), shardStart.startingPosition()));
+            }
+            cursors.sort(Comparator.comparingInt(cursor -> preferredIndex.getOrDefault(cursor.shard.shardId(), -1)));
+
+            var cursorByShardId = new HashMap<String, ShardCursor>();
+            for (var cursor : cursors) {
+                cursorByShardId.put(cursor.shard.shardId(), cursor);
             }
 
-            var remaining = (long) rMaxRecords - consumed;
-            var quota = (int) Math.min(Integer.MAX_VALUE, (remaining + readableShards - 1) / readableShards);
-            var fetched = false;
+            try (var output = new BufferedOutputStream(new FileOutputStream(outFile))) {
+                while (true) {
+                    var readableShards = 0;
+                    for (var cursor : cursors) {
+                        if (isReadable(cursor, cursorByShardId)) {
+                            readableShards++;
+                        }
+                    }
 
-            for (var cursor : cursors) {
-                if (isStopped.get() || consumed >= rMaxRecords) {
-                    break;
-                }
-                if (!isReadable(cursor, cursorByShardId)) {
-                    continue;
-                }
-
-                fetched = true;
-                cursor.shardRead = true;
-
-                GetRecordsResponse response = client.getRecords(
-                    GetRecordsRequest.builder()
-                        .shardIterator(cursor.iterator)
-                        .limit((int) Math.min(1000, Math.min(quota, (long) rMaxRecords - consumed)))
-                        .build()
-                );
-                cursor.millisBehindLatest = response.millisBehindLatest();
-
-                var taken = 0;
-                for (Record record : response.records()) {
-                    if (consumed >= rMaxRecords || taken >= quota) {
+                    if (readableShards == 0 || isStopped.get() || consumed >= rMaxRecords) {
                         break;
                     }
 
-                    ConsumedRecord consumedRecord = ConsumedRecord.builder()
-                        .data(new String(record.data().asByteArray()))
-                        .partitionKey(record.partitionKey())
-                        .sequenceNumber(record.sequenceNumber())
-                        .approximateArrivalTimestamp(record.approximateArrivalTimestamp())
-                        .shardId(cursor.shard.shardId())
-                        .build();
+                    var remaining = (long) rMaxRecords - consumed;
+                    var quota = (int) Math.min(Integer.MAX_VALUE, (remaining + readableShards - 1) / readableShards);
+                    var fetched = false;
 
-                    FileSerde.write(output, consumedRecord);
+                    for (var cursor : cursors) {
+                        if (isStopped.get() || consumed >= rMaxRecords) {
+                            break;
+                        }
+                        if (!isReadable(cursor, cursorByShardId)) {
+                            continue;
+                        }
 
-                    consumed++;
-                    taken++;
-                    cursor.lastPosition = record.sequenceNumber();
-                }
+                        fetched = true;
+                        cursor.shardRead = true;
 
-                if (taken < response.records().size()) {
-                    cursor.iterator = shardIteratorAfter(client, rStream, cursor.shard.shardId(), cursor.lastPosition);
-                } else {
-                    cursor.iterator = response.nextShardIterator();
-                }
+                        GetRecordsResponse response = client.getRecords(
+                            GetRecordsRequest.builder()
+                                .shardIterator(cursor.iterator)
+                                .limit((int) Math.min(1000, Math.min(quota, (long) rMaxRecords - consumed)))
+                                .build()
+                        );
+                        cursor.millisBehindLatest = response.millisBehindLatest();
 
-                if (isStopped.get() || consumed >= rMaxRecords || Instant.now().isAfter(rMaxDuration)) {
-                    break;
+                        var taken = 0;
+                        for (Record record : response.records()) {
+                            if (consumed >= rMaxRecords || taken >= quota) {
+                                break;
+                            }
+
+                            ConsumedRecord consumedRecord = ConsumedRecord.builder()
+                                .data(new String(record.data().asByteArray()))
+                                .partitionKey(record.partitionKey())
+                                .sequenceNumber(record.sequenceNumber())
+                                .approximateArrivalTimestamp(record.approximateArrivalTimestamp())
+                                .shardId(cursor.shard.shardId())
+                                .build();
+
+                            FileSerde.write(output, consumedRecord);
+
+                            consumed++;
+                            taken++;
+                            cursor.lastPosition = record.sequenceNumber();
+                        }
+
+                        if (taken < response.records().size()) {
+                            cursor.iterator = shardIteratorAfter(client, rStream, cursor.shard.shardId(), cursor.lastPosition);
+                        } else {
+                            cursor.iterator = response.nextShardIterator();
+                        }
+
+                        if (isStopped.get() || consumed >= rMaxRecords || Instant.now().isAfter(rMaxDuration)) {
+                            break;
+                        }
+                    }
+
+                    if (!fetched || isStopped.get() || consumed >= rMaxRecords || Instant.now().isAfter(rMaxDuration)) {
+                        break;
+                    }
+
+                    Thread.sleep(rPollDuration.toMillis());
                 }
             }
 
-            if (!fetched || isStopped.get() || consumed >= rMaxRecords || Instant.now().isAfter(rMaxDuration)) {
-                break;
+            for (var cursor : cursors) {
+                if (!cursor.shardRead) {
+                    continue;
+                }
+                if (cursor.lastPosition != null) {
+                    lastSequence.put(cursor.shard.shardId(), cursor.lastPosition);
+                    resumePositionPerShard.put(cursor.shard.shardId(), cursor.lastPosition);
+                } else if (cursor.startingPosition != null) {
+                    resumePositionPerShard.put(cursor.shard.shardId(), cursor.startingPosition);
+                } else if (rIteratorType == IteratorType.LATEST || (cursor.millisBehindLatest != null && cursor.millisBehindLatest == 0L)) {
+                    resumePositionPerShard.put(cursor.shard.shardId(), timestampPosition(pollStartedAt));
+                }
             }
 
-            Thread.sleep(rPollDuration.toMillis());
+            URI uri = runContext.storage().putFile(outFile);
+
+            // metrics
+            runContext.metric(Timer.of("duration", Duration.ofNanos(System.nanoTime() - startedAt)));
+            runContext.metric(Counter.of("records", consumed));
+
+            return Output.builder()
+                .uri(uri)
+                .count(consumed)
+                .lastSequencePerShard(lastSequence)
+                .resumePositionPerShard(resumePositionPerShard)
+                .build();
         }
-
-        for (var cursor : cursors) {
-            if (!cursor.shardRead) {
-                continue;
-            }
-            if (cursor.lastPosition != null) {
-                lastSequence.put(cursor.shard.shardId(), cursor.lastPosition);
-                resumePositionPerShard.put(cursor.shard.shardId(), cursor.lastPosition);
-            } else if (cursor.startingPosition != null) {
-                resumePositionPerShard.put(cursor.shard.shardId(), cursor.startingPosition);
-            } else if (rIteratorType == IteratorType.LATEST || (cursor.millisBehindLatest != null && cursor.millisBehindLatest == 0L)) {
-                resumePositionPerShard.put(cursor.shard.shardId(), timestampPosition(pollStartedAt));
-            }
-        }
-
-        output.flush();
-        URI uri = runContext.storage().putFile(outFile);
-
-        // metrics
-        runContext.metric(Timer.of("duration", Duration.ofNanos(System.nanoTime() - startedAt)));
-        runContext.metric(Counter.of("records", consumed));
-
-        return Output.builder()
-            .uri(uri)
-            .count(consumed)
-            .lastSequencePerShard(lastSequence)
-            .resumePositionPerShard(resumePositionPerShard)
-            .build();
     }
 
     private ShardStart buildShardIterator(RunContext runContext, KinesisClient client, String stream, Shard shard, String startingPosition) throws IllegalVariableEvaluationException {
