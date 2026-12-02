@@ -1,5 +1,6 @@
 package io.kestra.plugin.aws.kinesis;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 
@@ -16,6 +17,7 @@ import software.amazon.awssdk.services.kinesis.model.*;
 import software.amazon.awssdk.services.kinesis.model.Record;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
@@ -68,5 +70,48 @@ class ConsumeUnitTest {
         assertEquals(2, output.getCount());
         assertEquals(Map.of("shard-a", "1", "shard-b", "2"), output.getLastSequencePerShard());
         verify(client).listShards(nextRequest);
+    }
+
+    @Test
+    void closesClientAfterRun() throws Exception {
+        var client = singleShardClient();
+        when(client.getRecords(any(GetRecordsRequest.class))).thenReturn(GetRecordsResponse.builder().build());
+
+        consumeWith(client).run(runContextFactory.of());
+
+        verify(client).close();
+    }
+
+    @Test
+    void closesClientWhenGetRecordsFails() throws Exception {
+        var client = singleShardClient();
+        when(client.getRecords(any(GetRecordsRequest.class))).thenThrow(KinesisException.builder().message("boom").build());
+
+        assertThrows(KinesisException.class, () -> consumeWith(client).run(runContextFactory.of()));
+
+        verify(client).close();
+    }
+
+    private static KinesisClient singleShardClient() {
+        var client = mock(KinesisClient.class);
+        when(client.listShards(any(ListShardsRequest.class))).thenReturn(
+            ListShardsResponse.builder().shards(Shard.builder().shardId("shard-a").build()).build()
+        );
+        when(client.getShardIterator(any(GetShardIteratorRequest.class))).thenReturn(
+            GetShardIteratorResponse.builder().shardIterator("shard-a").build()
+        );
+        return client;
+    }
+
+    private static Consume consumeWith(KinesisClient client) throws Exception {
+        var consume = spy(
+            Consume.builder()
+                .streamName(Property.ofValue("stream"))
+                .iteratorType(Property.ofValue(AbstractKinesis.IteratorType.TRIM_HORIZON))
+                .maxDuration(Property.ofValue(Duration.ZERO))
+                .build()
+        );
+        doReturn(client).when(consume).client(any());
+        return consume;
     }
 }
