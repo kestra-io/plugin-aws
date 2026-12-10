@@ -30,7 +30,6 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.JacksonMapper;
-import io.kestra.plugin.aws.cloudwatch.CloudWatchLogs;
 import io.kestra.plugin.aws.lambda.Invoke.Output;
 import io.kestra.plugin.aws.s3.ObjectOutput;
 import io.kestra.plugin.aws.shared.AbstractConnection;
@@ -247,7 +246,7 @@ public class Invoke extends AbstractConnection implements RunnableTask<Output> {
 
     @VisibleForTesting
     CloudWatchLogsClient getCloudWatchLogsClient(RunContext runContext) throws IllegalVariableEvaluationException {
-        return new CloudWatchLogs().logsClient(runContext);
+        return ConnectionUtils.configureSyncClient(awsClientConfig(runContext), CloudWatchLogsClient.builder()).build();
     }
 
     @VisibleForTesting
