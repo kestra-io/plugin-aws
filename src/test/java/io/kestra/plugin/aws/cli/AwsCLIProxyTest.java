@@ -53,6 +53,23 @@ class AwsCLIProxyTest {
         assertEquals("http://user:p%40ss@proxy.example.com:3128", env.get("HTTP_PROXY"));
         assertEquals("http://user:p%40ss@proxy.example.com:3128", env.get("https_proxy"));
         assertEquals("http://user:p%40ss@proxy.example.com:3128", env.get("http_proxy"));
+        assertEquals("", env.get("NO_PROXY"));
+        assertEquals("", env.get("no_proxy"));
+    }
+
+    @Test
+    void userNoProxyIsKept() throws Exception {
+        var upper = cli().proxy(proxy("proxy.example.com").build())
+            .env(Map.of("NO_PROXY", "internal"))
+            .build().getEnv(runContextFactory.of());
+        assertEquals("internal", upper.get("NO_PROXY"));
+        assertFalse(upper.containsKey("no_proxy"));
+
+        var lower = cli().proxy(proxy("proxy.example.com").build())
+            .env(Map.of("no_proxy", "internal"))
+            .build().getEnv(runContextFactory.of());
+        assertEquals("internal", lower.get("no_proxy"));
+        assertFalse(lower.containsKey("NO_PROXY"));
     }
 
     @Test
@@ -86,6 +103,7 @@ class AwsCLIProxyTest {
         assertFalse(env.containsKey("HTTPS_PROXY"));
         assertFalse(env.containsKey("https_proxy"));
         assertFalse(env.containsKey("HTTP_PROXY"));
+        assertFalse(env.containsKey("NO_PROXY"));
 
         var withoutAddress = cli().proxy(ProxyConfiguration.builder().build()).build().getEnv(runContextFactory.of());
         assertFalse(withoutAddress.containsKey("HTTPS_PROXY"));

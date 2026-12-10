@@ -64,7 +64,12 @@ import software.amazon.awssdk.services.lambda.model.LambdaException;
 @NoArgsConstructor
 @Schema(
     title = "Invoke an AWS Lambda function",
-    description = "Synchronously invokes a Lambda by ARN or name with an optional JSON payload. Stores the response body to internal storage and captures content type and size. Fails if the function returns functionError."
+    description = """
+        Synchronously invokes a Lambda by ARN or name with an optional JSON payload.
+        Stores the response body to internal storage and captures content type and size.
+        Fails if the function returns functionError.
+        The post-invoke CloudWatch Logs fetch uses the same connection settings as the invoke, including `endpointOverride` and `proxy`.
+        With a Lambda-only endpoint (e.g. a Lambda VPC interface endpoint), the log fetch fails and is only logged as a WARN."""
 )
 @Plugin(
     examples = {

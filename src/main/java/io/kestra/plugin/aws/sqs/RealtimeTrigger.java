@@ -216,7 +216,7 @@ public class RealtimeTrigger extends AbstractTrigger implements RealtimeTriggerI
 
     @Override
     public Publisher<Execution> evaluate(ConditionContext conditionContext, TriggerContext context) throws Exception {
-        RunContext runContext = conditionContext.getRunContext();
+        var runContext = conditionContext.getRunContext();
 
         return Flux.from(publisher(consumeTask(), runContext))
             .map(record -> TriggerService.generateRealtimeExecution(this, conditionContext, context, record));

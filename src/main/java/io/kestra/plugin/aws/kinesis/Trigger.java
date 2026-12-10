@@ -7,7 +7,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 
-import org.slf4j.Logger;
 
 import com.google.common.annotations.VisibleForTesting;
 
@@ -234,8 +233,8 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
 
     @Override
     public Optional<Execution> evaluate(ConditionContext conditionContext, TriggerContext context) throws Exception {
-        RunContext runContext = conditionContext.getRunContext();
-        Logger logger = runContext.logger();
+        var runContext = conditionContext.getRunContext();
+        var logger = runContext.logger();
 
         var rStream = runContext.render(streamName).as(String.class).orElseThrow();
         var rRegion = runContext.render(region).as(String.class).orElse("");
