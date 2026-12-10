@@ -35,7 +35,7 @@ import lombok.experimental.SuperBuilder;
 @NoArgsConstructor
 @Schema(
     title = "Execute AWS CLI commands in a task",
-    description = "Runs one or more AWS CLI statements inside the configured task runner (default Docker with amazon/aws-cli). Exports rendered AWS credentials/region to the process env, honors stsRole* fields, and sets AWS_DEFAULT_OUTPUT to outputFormat (default json). Use outputFiles to persist generated files. When `proxy` is set, it is exported as `HTTPS_PROXY` and `HTTP_PROXY` unless `env` already defines them. The task runner runs the CLI in a container by default, so `localhost` or `127.0.0.1` as `proxy.address` points to the container itself, not to the worker host."
+    description = "Runs one or more AWS CLI statements inside the configured task runner (default Docker with amazon/aws-cli). Exports rendered AWS credentials/region to the process env, honors stsRole* fields, and sets AWS_DEFAULT_OUTPUT to outputFormat (default json). Use outputFiles to persist generated files. When `proxy` is set, it is exported as `HTTPS_PROXY` / `https_proxy` and `HTTP_PROXY` / `http_proxy`; a pair that `env` already sets in either case is kept. The task runner runs the CLI in a container by default, so `localhost` or `127.0.0.1` as `proxy.address` points to the container itself, not to the worker host."
 )
 @Plugin(
     examples = {

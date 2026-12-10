@@ -27,7 +27,7 @@ The [default credentials provider chain](https://docs.aws.amazon.com/sdk-for-jav
 
 Set `region` on each task. Most tasks also accept `endpointOverride` for connecting to custom or locally hosted endpoints such as LocalStack.
 
-Use `proxy` to route the AWS calls through an HTTP proxy with optional Basic authentication. It is used only when `address` is set and `port` is then required; `type` must be `HTTP`. When a proxy is set, the JVM proxy properties and the `HTTP_PROXY` / `NO_PROXY` environment variables are ignored. `cli.AwsCLI` exports it as `HTTPS_PROXY` and `HTTP_PROXY` unless `env` already defines them.
+Use `proxy` to route the AWS calls through an HTTP proxy with optional Basic authentication. It is used only when `address` is set and `port` is then required; `type` must be `HTTP`. When a proxy is set, the JVM proxy properties and the `HTTP_PROXY` / `NO_PROXY` environment variables are ignored. `cli.AwsCLI` exports it as `HTTPS_PROXY` / `https_proxy` and `HTTP_PROXY` / `http_proxy`; a pair that `env` already sets in either case is kept.
 
 ## Tasks
 
