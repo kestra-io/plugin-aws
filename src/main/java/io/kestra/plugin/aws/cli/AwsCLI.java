@@ -270,8 +270,13 @@ public class AwsCLI extends AbstractConnection implements RunnableTask<ScriptOut
         var rProxy = this.awsClientConfig(runContext).proxy();
         if (rProxy != null) {
             var proxyUrl = proxyUrl(rProxy);
-            envs.put("HTTPS_PROXY", proxyUrl);
-            envs.put("HTTP_PROXY", proxyUrl);
+            // Either case set by the user wins for that pair, so a user-provided value is never overridden by ours.
+            for (var name : List.of("HTTPS_PROXY", "HTTP_PROXY")) {
+                if (this.env == null || !(this.env.containsKey(name) || this.env.containsKey(name.toLowerCase()))) {
+                    envs.put(name, proxyUrl);
+                    envs.put(name.toLowerCase(), proxyUrl);
+                }
+            }
         }
 
         if (this.env != null) {
