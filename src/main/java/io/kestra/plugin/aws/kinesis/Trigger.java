@@ -113,6 +113,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
             ```"""
     )
     @PluginProperty(group = "connection")
+    @ToString.Exclude
     private ProxyConfiguration proxy;
 
     @Schema(
@@ -250,7 +251,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
             }
         });
 
-        Consume consume = consumeTask();
+        var consume = consumeTask();
 
         Consume.Output output = consume.run(runContext, sequences, shardOrder(previousState, streamScope));
 

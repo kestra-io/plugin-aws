@@ -116,6 +116,7 @@ public class RealtimeTrigger extends AbstractTrigger implements RealtimeTriggerI
             ```"""
     )
     @PluginProperty(group = "connection")
+    @ToString.Exclude
     private ProxyConfiguration proxy;
 
     @Schema(
@@ -219,7 +220,7 @@ public class RealtimeTrigger extends AbstractTrigger implements RealtimeTriggerI
     public Publisher<Execution> evaluate(ConditionContext conditionContext, TriggerContext context) {
         RunContext runContext = conditionContext.getRunContext();
 
-        Consume task = consumeTask();
+        var task = consumeTask();
 
         return Flux.from(createFlux(task, runContext))
             .map(

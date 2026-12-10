@@ -104,6 +104,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
             ```"""
     )
     @PluginProperty(group = "connection")
+    @ToString.Exclude
     private ProxyConfiguration proxy;
 
     @Builder.Default
@@ -216,7 +217,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
         RunContext runContext = conditionContext.getRunContext();
         Logger logger = runContext.logger();
 
-        Consume task = consumeTask();
+        var task = consumeTask();
 
         Consume.Output run = killable.run(() -> task.client(runContext), client -> task.run(runContext, client));
 

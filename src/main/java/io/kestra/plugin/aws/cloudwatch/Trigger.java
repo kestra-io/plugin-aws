@@ -110,6 +110,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
             ```"""
     )
     @PluginProperty(group = "connection")
+    @ToString.Exclude
     protected ProxyConfiguration proxy;
 
     @Schema(title = "Sts role arn")
@@ -180,7 +181,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
         RunContext runContext = conditionContext.getRunContext();
         Logger logger = runContext.logger();
 
-        Query.Output output = queryTask()
+        var output = queryTask()
             .run(runContext);
 
         logger.debug("CloudWatch query returned {} datapoints", output.getCount());

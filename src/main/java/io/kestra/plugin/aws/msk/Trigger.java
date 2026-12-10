@@ -121,6 +121,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
             ```"""
     )
     @PluginProperty(group = "connection")
+    @ToString.Exclude
     protected ProxyConfiguration proxy;
 
     @Schema(title = "STS role ARN", description = "IAM role ARN to assume via STS before making API calls.")

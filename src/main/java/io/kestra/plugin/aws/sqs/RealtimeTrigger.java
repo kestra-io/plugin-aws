@@ -145,6 +145,7 @@ public class RealtimeTrigger extends AbstractTrigger implements RealtimeTriggerI
             ```"""
     )
     @PluginProperty(group = "connection")
+    @ToString.Exclude
     private ProxyConfiguration proxy;
 
     @Builder.Default

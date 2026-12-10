@@ -153,6 +153,7 @@ public class Trigger extends AbstractTrigger
             ```"""
     )
     @PluginProperty(group = "connection")
+    @ToString.Exclude
     protected ProxyConfiguration proxy;
 
     protected Property<String> requestPayer;
@@ -296,7 +297,7 @@ public class Trigger extends AbstractTrigger
         var rStateTtl = runContext.render(stateTtl).as(Duration.class);
         var rBucket = runContext.render(bucket).as(String.class).orElse("");
 
-        List task = listTask();
+        var task = listTask();
 
         List.Output run = killable.run(() -> task.client(runContext), client -> task.run(runContext, client));
 
