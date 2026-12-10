@@ -28,7 +28,6 @@ import software.amazon.awssdk.http.HttpExecuteResponse;
 import software.amazon.awssdk.http.SdkHttpClient;
 import software.amazon.awssdk.http.SdkHttpFullRequest;
 import software.amazon.awssdk.http.SdkHttpMethod;
-import software.amazon.awssdk.http.apache.ApacheHttpClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.sts.StsClient;
 import software.amazon.awssdk.services.sts.StsClientBuilder;
@@ -72,6 +71,8 @@ public abstract class AbstractS3Files extends AbstractConnection {
             ConnectionUtils.rejectLinkLocalMetadataHost(stsEndpointUri);
             stsBuilder.endpointOverride(stsEndpointUri);
         }
+
+        stsBuilder.httpClientBuilder(ConnectionUtils.apacheHttpClientBuilder(cfg));
 
         if (cfg.accessKeyId() != null && cfg.secretKeyId() != null) {
             stsBuilder.credentialsProvider(
@@ -171,7 +172,7 @@ public abstract class AbstractS3Files extends AbstractConnection {
         // TODO: replace Aws4Signer (deprecated) with the generated s3files SDK client once published to Maven Central
         SdkHttpFullRequest signedRequest = Aws4Signer.create().sign(unsignedRequest, signerParams);
 
-        try (SdkHttpClient httpClient = ApacheHttpClient.create()) {
+        try (SdkHttpClient httpClient = ConnectionUtils.apacheHttpClientBuilder(cfg).build()) {
             ExecutableHttpRequest executableRequest = httpClient.prepareRequest(
                 HttpExecuteRequest.builder()
                     .request(signedRequest)

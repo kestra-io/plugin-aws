@@ -50,7 +50,6 @@ import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 import lombok.extern.slf4j.Slf4j;
 import software.amazon.awssdk.core.SdkBytes;
-import software.amazon.awssdk.http.apache.ApacheHttpClient;
 import software.amazon.awssdk.services.cloudwatchlogs.CloudWatchLogsClient;
 import software.amazon.awssdk.services.cloudwatchlogs.model.FilterLogEventsRequest;
 import software.amazon.awssdk.services.cloudwatchlogs.model.FilteredLogEvent;
@@ -273,9 +272,7 @@ public class Invoke extends AbstractConnection implements RunnableTask<Output> {
         // same pool settings as ConnectionUtils, plus read timeout and keepalive for a connection silent up to 15 min
         return builder
             .httpClientBuilder(
-                serviceDefaults -> ApacheHttpClient.builder()
-                    .maxConnections(100)
-                    .connectionTimeout(Duration.ofSeconds(10))
+                serviceDefaults -> ConnectionUtils.apacheHttpClientBuilder(clientConfig)
                     .socketTimeout(rSocketTimeout)
                     .tcpKeepAlive(true)
                     .build()

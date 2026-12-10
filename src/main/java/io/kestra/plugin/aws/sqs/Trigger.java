@@ -5,6 +5,9 @@ import java.util.Optional;
 
 import org.slf4j.Logger;
 
+import com.google.common.annotations.VisibleForTesting;
+
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -83,6 +86,25 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
 
     @Schema(title = "Endpoint override")
     private Property<String> endpointOverride;
+
+    @Schema(
+        title = "HTTP proxy used by the AWS clients this trigger builds",
+        description = """
+            Routes the AWS SDK calls made by the clients this trigger builds, including STS, through an HTTP proxy. The proxy is used only when `address` is set, and `port` is then required.
+            `type` defaults to `DIRECT` and must be set to `HTTP`: `DIRECT` and `SOCKS` are rejected when `address` is set. When `username` is set, it is sent to the proxy with the optional `password` using Basic authentication.
+            When a proxy is set, the JVM proxy properties and the `HTTP_PROXY` / `NO_PROXY` environment variables are ignored.
+
+            ```yaml
+            proxy:
+              type: HTTP
+              address: proxy.example.com
+              port: 3128
+              username: "{{ secret('PROXY_USERNAME') }}"
+              password: "{{ secret('PROXY_PASSWORD') }}"
+            ```"""
+    )
+    @PluginProperty(group = "connection")
+    private ProxyConfiguration proxy;
 
     @Builder.Default
     @Schema(title = "Max concurrency")
@@ -167,11 +189,9 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
         return killable.evaluate(conditionContext.getRunContext().logger(), () -> doEvaluate(conditionContext, context));
     }
 
-    private Optional<Execution> doEvaluate(ConditionContext conditionContext, TriggerContext context) throws Exception {
-        RunContext runContext = conditionContext.getRunContext();
-        Logger logger = runContext.logger();
-
-        Consume task = Consume.builder()
+    @VisibleForTesting
+    Consume consumeTask() {
+        return Consume.builder()
             .queueUrl(queueUrl)
             .accessKeyId(accessKeyId)
             .autoDelete(this.autoDelete)
@@ -179,6 +199,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
             .sessionToken(sessionToken)
             .region(region)
             .endpointOverride(endpointOverride)
+            .proxy(proxy)
             .maxRecords(this.maxRecords)
             .maxDuration(this.maxDuration)
             .serdeType(this.serdeType)
@@ -189,6 +210,13 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
             .stsEndpointOverride(this.stsEndpointOverride)
             .visibilityTimeout(this.visibilityTimeout)
             .build();
+    }
+
+    private Optional<Execution> doEvaluate(ConditionContext conditionContext, TriggerContext context) throws Exception {
+        RunContext runContext = conditionContext.getRunContext();
+        Logger logger = runContext.logger();
+
+        Consume task = consumeTask();
 
         Consume.Output run = killable.run(() -> task.client(runContext), client -> task.run(runContext, client));
 

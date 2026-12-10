@@ -6,6 +6,9 @@ import java.util.Optional;
 
 import org.slf4j.Logger;
 
+import com.google.common.annotations.VisibleForTesting;
+
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.annotations.*;
 import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.conditions.ConditionContext;
@@ -90,6 +93,25 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
     @Schema(title = "Endpoint override")
     protected Property<String> endpointOverride;
 
+    @Schema(
+        title = "HTTP proxy used by the AWS clients this trigger builds",
+        description = """
+            Routes the AWS SDK calls made by the clients this trigger builds, including STS, through an HTTP proxy. The proxy is used only when `address` is set, and `port` is then required.
+            `type` defaults to `DIRECT` and must be set to `HTTP`: `DIRECT` and `SOCKS` are rejected when `address` is set. When `username` is set, it is sent to the proxy with the optional `password` using Basic authentication.
+            When a proxy is set, the JVM proxy properties and the `HTTP_PROXY` / `NO_PROXY` environment variables are ignored.
+
+            ```yaml
+            proxy:
+              type: HTTP
+              address: proxy.example.com
+              port: 3128
+              username: "{{ secret('PROXY_USERNAME') }}"
+              password: "{{ secret('PROXY_PASSWORD') }}"
+            ```"""
+    )
+    @PluginProperty(group = "connection")
+    protected ProxyConfiguration proxy;
+
     @Schema(title = "Sts role arn")
     protected Property<String> stsRoleArn;
 
@@ -128,12 +150,9 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
     @Schema(title = "Dimensions")
     private Property<List<Query.DimensionKV>> dimensions;
 
-    @Override
-    public Optional<Execution> evaluate(ConditionContext conditionContext, TriggerContext context) throws Exception {
-        RunContext runContext = conditionContext.getRunContext();
-        Logger logger = runContext.logger();
-
-        Query.Output output = Query.builder()
+    @VisibleForTesting
+    Query queryTask() {
+        return Query.builder()
             .id(this.id)
             .type(Query.class.getName())
             .accessKeyId(this.accessKeyId)
@@ -141,6 +160,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
             .sessionToken(this.sessionToken)
             .region(this.region)
             .endpointOverride(this.endpointOverride)
+            .proxy(this.proxy)
             .stsRoleArn(this.stsRoleArn)
             .stsRoleExternalId(this.stsRoleExternalId)
             .stsRoleSessionName(this.stsRoleSessionName)
@@ -152,7 +172,15 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
             .periodSeconds(this.periodSeconds)
             .window(this.window)
             .dimensions(this.dimensions)
-            .build()
+            .build();
+    }
+
+    @Override
+    public Optional<Execution> evaluate(ConditionContext conditionContext, TriggerContext context) throws Exception {
+        RunContext runContext = conditionContext.getRunContext();
+        Logger logger = runContext.logger();
+
+        Query.Output output = queryTask()
             .run(runContext);
 
         logger.debug("CloudWatch query returned {} datapoints", output.getCount());

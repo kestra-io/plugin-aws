@@ -142,6 +142,7 @@ public class Copy extends AbstractS3Connection implements RunnableTask<Copy.Outp
                     .type(Delete.class.getName())
                     .region(this.region)
                     .endpointOverride(this.endpointOverride)
+                    .proxy(this.proxy)
                     .compatibilityMode(this.compatibilityMode)
                     .forcePathStyle(this.forcePathStyle)
                     .accessKeyId(this.accessKeyId)

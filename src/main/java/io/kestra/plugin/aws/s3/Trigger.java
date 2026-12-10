@@ -8,7 +8,9 @@ import java.util.Optional;
 import java.util.stream.Stream;
 
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
+import com.google.common.annotations.VisibleForTesting;
 
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -134,6 +136,25 @@ public class Trigger extends AbstractTrigger
 
     protected Property<String> endpointOverride;
 
+    @Schema(
+        title = "HTTP proxy used by the AWS clients this trigger builds",
+        description = """
+            Routes the AWS SDK calls made by the clients this trigger builds, including STS, through an HTTP proxy. The proxy is used only when `address` is set, and `port` is then required.
+            `type` defaults to `DIRECT` and must be set to `HTTP`: `DIRECT` and `SOCKS` are rejected when `address` is set. When `username` is set, it is sent to the proxy with the optional `password` using Basic authentication.
+            When a proxy is set, the JVM proxy properties and the `HTTP_PROXY` / `NO_PROXY` environment variables are ignored.
+
+            ```yaml
+            proxy:
+              type: HTTP
+              address: proxy.example.com
+              port: 3128
+              username: "{{ secret('PROXY_USERNAME') }}"
+              password: "{{ secret('PROXY_PASSWORD') }}"
+            ```"""
+    )
+    @PluginProperty(group = "connection")
+    protected ProxyConfiguration proxy;
+
     protected Property<String> requestPayer;
 
     protected Property<String> bucket;
@@ -211,19 +232,14 @@ public class Trigger extends AbstractTrigger
         return killable.evaluate(conditionContext.getRunContext().logger(), () -> doEvaluate(conditionContext, context));
     }
 
-    private Optional<Execution> doEvaluate(ConditionContext conditionContext, TriggerContext context) throws Exception {
-        RunContext runContext = conditionContext.getRunContext();
-
-        var rOn = runContext.render(on).as(On.class).orElse(On.CREATE_OR_UPDATE);
-        var rStateKey = runContext.render(stateKey).as(String.class).orElse(StatefulTriggerService.defaultKey(context.getNamespace(), context.getFlowId(), id));
-        var rStateTtl = runContext.render(stateTtl).as(Duration.class);
-        var rBucket = runContext.render(bucket).as(String.class).orElse("");
-
-        List task = List.builder()
+    @VisibleForTesting
+    List listTask() {
+        return List.builder()
             .id(this.id)
             .type(List.class.getName())
             .region(this.region)
             .endpointOverride(this.endpointOverride)
+            .proxy(this.proxy)
             .accessKeyId(this.accessKeyId)
             .secretKeyId(this.secretKeyId)
             .sessionToken(this.sessionToken)
@@ -246,6 +262,41 @@ public class Trigger extends AbstractTrigger
             .compatibilityMode(this.compatibilityMode)
             .forcePathStyle(this.forcePathStyle)
             .build();
+    }
+
+    @VisibleForTesting
+    Download downloadTask(S3Object object) {
+        return Download.builder()
+            .id(this.id)
+            .type(Download.class.getName())
+            .region(this.region)
+            .endpointOverride(this.endpointOverride)
+            .proxy(this.proxy)
+            .accessKeyId(this.accessKeyId)
+            .secretKeyId(this.secretKeyId)
+            .sessionToken(this.sessionToken)
+            .stsRoleArn(this.stsRoleArn)
+            .stsRoleSessionName(this.stsRoleSessionName)
+            .stsRoleExternalId(this.stsRoleExternalId)
+            .stsRoleSessionDuration(this.stsRoleSessionDuration)
+            .stsEndpointOverride(this.stsEndpointOverride)
+            .requestPayer(this.requestPayer)
+            .bucket(this.bucket)
+            .key(Property.ofValue(object.getKey()))
+            .compatibilityMode(this.compatibilityMode)
+            .forcePathStyle(this.forcePathStyle)
+            .build();
+    }
+
+    private Optional<Execution> doEvaluate(ConditionContext conditionContext, TriggerContext context) throws Exception {
+        RunContext runContext = conditionContext.getRunContext();
+
+        var rOn = runContext.render(on).as(On.class).orElse(On.CREATE_OR_UPDATE);
+        var rStateKey = runContext.render(stateKey).as(String.class).orElse(StatefulTriggerService.defaultKey(context.getNamespace(), context.getFlowId(), id));
+        var rStateTtl = runContext.render(stateTtl).as(Duration.class);
+        var rBucket = runContext.render(bucket).as(String.class).orElse("");
+
+        List task = listTask();
 
         List.Output run = killable.run(() -> task.client(runContext), client -> task.run(runContext, client));
 
@@ -291,25 +342,7 @@ public class Trigger extends AbstractTrigger
             {
                 var object = triggered.toObject();
 
-                var download = Download.builder()
-                    .id(this.id)
-                    .type(Download.class.getName())
-                    .region(this.region)
-                    .endpointOverride(this.endpointOverride)
-                    .accessKeyId(this.accessKeyId)
-                    .secretKeyId(this.secretKeyId)
-                    .sessionToken(this.sessionToken)
-                    .stsRoleArn(this.stsRoleArn)
-                    .stsRoleSessionName(this.stsRoleSessionName)
-                    .stsRoleExternalId(this.stsRoleExternalId)
-                    .stsRoleSessionDuration(this.stsRoleSessionDuration)
-                    .stsEndpointOverride(this.stsEndpointOverride)
-                    .requestPayer(this.requestPayer)
-                    .bucket(this.bucket)
-                    .key(Property.ofValue(object.getKey()))
-                    .compatibilityMode(this.compatibilityMode)
-                    .forcePathStyle(this.forcePathStyle)
-                    .build();
+                var download = downloadTask(object);
 
                 var dlOut = killable.run(() -> download.asyncClient(runContext), client -> download.run(runContext, client));
 
