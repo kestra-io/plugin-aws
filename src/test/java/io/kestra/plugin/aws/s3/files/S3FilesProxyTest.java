@@ -1,11 +1,14 @@
 package io.kestra.plugin.aws.s3.files;
 
+import java.net.Proxy;
+
 import org.junit.jupiter.api.Test;
 
 import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContextFactory;
+import io.kestra.core.utils.IdUtils;
 import io.kestra.plugin.aws.LoopbackProxy;
 
 import jakarta.inject.Inject;
@@ -33,7 +36,7 @@ class S3FilesProxyTest {
             )
         ) {
             var task = CreateFileSystem.builder()
-                .id("create")
+                .id(IdUtils.create())
                 .type(CreateFileSystem.class.getName())
                 .region(Property.ofValue("us-east-1"))
                 .accessKeyId(Property.ofValue("ak"))
@@ -44,7 +47,7 @@ class S3FilesProxyTest {
                 .endpointOverride(Property.ofValue("http://s3files.proxy-test.invalid"))
                 .proxy(
                     ProxyConfiguration.builder()
-                        .type(Property.ofValue(java.net.Proxy.Type.HTTP))
+                        .type(Property.ofValue(Proxy.Type.HTTP))
                         .address(Property.ofValue("127.0.0.1"))
                         .port(Property.ofValue(proxy.port()))
                         .username(Property.ofValue("user"))

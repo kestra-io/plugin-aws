@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.property.Property;
+import io.kestra.core.utils.IdUtils;
 import io.kestra.plugin.aws.s3.models.S3Object;
 
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -24,7 +25,7 @@ class TriggerProxyTest {
     @Test
     void innerListAndDownloadForwardProxy() {
         var trigger = Trigger.builder()
-            .id("t")
+            .id(IdUtils.create())
             .type(Trigger.class.getName())
             .proxy(PROXY)
             .build();

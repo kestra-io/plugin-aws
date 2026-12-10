@@ -1,11 +1,15 @@
 package io.kestra.plugin.aws.lambda;
 
+import java.net.Proxy;
+import java.util.concurrent.CopyOnWriteArrayList;
+
 import org.junit.jupiter.api.Test;
 
 import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContextFactory;
+import io.kestra.core.utils.IdUtils;
 import io.kestra.plugin.aws.LoopbackProxy;
 
 import jakarta.inject.Inject;
@@ -22,9 +26,9 @@ class InvokeProxyTest {
 
     private Invoke invoke(int proxyPort, String password) {
         return Invoke.builder()
-            .id("invoke")
+            .id(IdUtils.create())
             .type(Invoke.class.getName())
-            .functionArn(Property.ofValue("my-function"))
+            .functionArn(Property.ofValue("arn:aws:lambda:us-east-1:123456789012:function:my-function"))
             .region(Property.ofValue("us-east-1"))
             .accessKeyId(Property.ofValue("ak"))
             .secretKeyId(Property.ofValue("sk"))
@@ -32,7 +36,7 @@ class InvokeProxyTest {
             .endpointOverride(Property.ofValue("http://lambda.proxy-test.invalid"))
             .proxy(
                 ProxyConfiguration.builder()
-                    .type(Property.ofValue(java.net.Proxy.Type.HTTP))
+                    .type(Property.ofValue(Proxy.Type.HTTP))
                     .address(Property.ofValue("127.0.0.1"))
                     .port(Property.ofValue(proxyPort))
                     .username(Property.ofValue("user"))
@@ -51,6 +55,25 @@ class InvokeProxyTest {
                 assertEquals(200, response.statusCode());
             }
             assertTrue(proxy.authorized() >= 1);
+        }
+    }
+
+    @Test
+    void cloudWatchLogsFetchGoesThroughAuthenticatedProxy() throws Exception {
+        var logRequests = new CopyOnWriteArrayList<String>();
+        try (var proxy = new LoopbackProxy("user", "secret", request -> {
+            if (request.body().contains("logGroupName")) {
+                logRequests.add(request.body());
+                return "{\"events\":[{\"message\":\"hello\"}]}";
+            }
+            return "{}";
+        })) {
+            var task = invoke(proxy.port(), "secret");
+
+            task.run(runContextFactory.of());
+
+            assertEquals(1, logRequests.size());
+            assertTrue(proxy.authorized() >= 2);
         }
     }
 

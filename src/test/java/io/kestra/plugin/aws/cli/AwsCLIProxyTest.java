@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
+import io.kestra.core.utils.IdUtils;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.plugin.aws.shared.AbstractConnection.AwsProxyConfig;
 
@@ -30,7 +31,7 @@ class AwsCLIProxyTest {
     }
 
     private static AwsCLI.AwsCLIBuilder<?, ?> cli() {
-        return AwsCLI.builder().id("cli").type(AwsCLI.class.getName());
+        return AwsCLI.builder().id(IdUtils.create()).type(AwsCLI.class.getName());
     }
 
     @Test
@@ -50,6 +51,8 @@ class AwsCLIProxyTest {
 
         assertEquals("http://user:p%40ss@proxy.example.com:3128", env.get("HTTPS_PROXY"));
         assertEquals("http://user:p%40ss@proxy.example.com:3128", env.get("HTTP_PROXY"));
+        assertEquals("http://user:p%40ss@proxy.example.com:3128", env.get("https_proxy"));
+        assertEquals("http://user:p%40ss@proxy.example.com:3128", env.get("http_proxy"));
     }
 
     @Test
@@ -60,12 +63,28 @@ class AwsCLIProxyTest {
 
         assertEquals("http://mine:1", env.get("HTTPS_PROXY"));
         assertEquals("http://proxy.example.com:3128", env.get("HTTP_PROXY"));
+        // a user value in either case keeps the whole pair untouched
+        assertFalse(env.containsKey("https_proxy"));
+        assertEquals("http://proxy.example.com:3128", env.get("http_proxy"));
+    }
+
+    @Test
+    void userLowercaseEnvWins() throws Exception {
+        var env = cli().proxy(proxy("proxy.example.com").build())
+            .env(Map.of("http_proxy", "http://mine:1"))
+            .build().getEnv(runContextFactory.of());
+
+        assertEquals("http://mine:1", env.get("http_proxy"));
+        assertFalse(env.containsKey("HTTP_PROXY"));
+        assertEquals("http://proxy.example.com:3128", env.get("HTTPS_PROXY"));
+        assertEquals("http://proxy.example.com:3128", env.get("https_proxy"));
     }
 
     @Test
     void noProxyMeansNoVars() throws Exception {
         var env = cli().build().getEnv(runContextFactory.of());
         assertFalse(env.containsKey("HTTPS_PROXY"));
+        assertFalse(env.containsKey("https_proxy"));
         assertFalse(env.containsKey("HTTP_PROXY"));
 
         var withoutAddress = cli().proxy(ProxyConfiguration.builder().build()).build().getEnv(runContextFactory.of());
