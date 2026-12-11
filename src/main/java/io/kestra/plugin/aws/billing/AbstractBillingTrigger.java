@@ -7,6 +7,7 @@ import java.time.ZoneOffset;
 
 import com.google.common.annotations.VisibleForTesting;
 
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.triggers.AbstractTrigger;
@@ -47,6 +48,26 @@ public abstract class AbstractBillingTrigger extends AbstractTrigger implements 
     @PluginProperty(group = "advanced")
     protected Property<String> endpointOverride;
 
+    @Schema(
+        title = "HTTP proxy used by the AWS clients this trigger builds",
+        description = """
+            Routes the AWS SDK calls made by the clients this trigger builds, including STS, through an HTTP proxy. The proxy is used only when `address` is set, and `port` is then required.
+            `type` defaults to `DIRECT` and must be set to `HTTP`: `DIRECT` and `SOCKS` are rejected when `address` is set. When `username` is set, it is sent to the proxy with the optional `password` using Basic authentication.
+            When a proxy is set, the JVM proxy properties and the `HTTP_PROXY` / `NO_PROXY` environment variables are ignored.
+
+            ```yaml
+            proxy:
+              type: HTTP
+              address: proxy.example.com
+              port: 3128
+              username: "{{ secret('PROXY_USERNAME') }}"
+              password: "{{ secret('PROXY_PASSWORD') }}"
+            ```"""
+    )
+    @PluginProperty(group = "connection")
+    @ToString.Exclude
+    protected ProxyConfiguration proxy;
+
     @Schema(title = "STS role ARN", description = "IAM role ARN to assume via STS before making API calls.")
     @PluginProperty(group = "advanced")
     protected Property<String> stsRoleArn;
@@ -74,6 +95,7 @@ public abstract class AbstractBillingTrigger extends AbstractTrigger implements 
             .sessionToken(sessionToken)
             .region(region)
             .endpointOverride(endpointOverride)
+            .proxy(proxy)
             .stsRoleArn(stsRoleArn)
             .stsRoleExternalId(stsRoleExternalId)
             .stsRoleSessionName(stsRoleSessionName)

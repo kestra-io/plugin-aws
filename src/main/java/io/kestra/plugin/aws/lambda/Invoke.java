@@ -30,7 +30,6 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.JacksonMapper;
-import io.kestra.plugin.aws.cloudwatch.CloudWatchLogs;
 import io.kestra.plugin.aws.lambda.Invoke.Output;
 import io.kestra.plugin.aws.s3.ObjectOutput;
 import io.kestra.plugin.aws.shared.AbstractConnection;
@@ -50,7 +49,6 @@ import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 import lombok.extern.slf4j.Slf4j;
 import software.amazon.awssdk.core.SdkBytes;
-import software.amazon.awssdk.http.apache.ApacheHttpClient;
 import software.amazon.awssdk.services.cloudwatchlogs.CloudWatchLogsClient;
 import software.amazon.awssdk.services.cloudwatchlogs.model.FilterLogEventsRequest;
 import software.amazon.awssdk.services.cloudwatchlogs.model.FilteredLogEvent;
@@ -66,7 +64,12 @@ import software.amazon.awssdk.services.lambda.model.LambdaException;
 @NoArgsConstructor
 @Schema(
     title = "Invoke an AWS Lambda function",
-    description = "Synchronously invokes a Lambda by ARN or name with an optional JSON payload. Stores the response body to internal storage and captures content type and size. Fails if the function returns functionError."
+    description = """
+        Synchronously invokes a Lambda by ARN or name with an optional JSON payload.
+        Stores the response body to internal storage and captures content type and size.
+        Fails if the function returns functionError.
+        The post-invoke CloudWatch Logs fetch uses the same connection settings as the invoke, including `endpointOverride` and `proxy`.
+        With a Lambda-only endpoint (e.g. a Lambda VPC interface endpoint), the log fetch fails and is only logged as a WARN."""
 )
 @Plugin(
     examples = {
@@ -248,7 +251,7 @@ public class Invoke extends AbstractConnection implements RunnableTask<Output> {
 
     @VisibleForTesting
     CloudWatchLogsClient getCloudWatchLogsClient(RunContext runContext) throws IllegalVariableEvaluationException {
-        return new CloudWatchLogs().logsClient(runContext);
+        return ConnectionUtils.configureSyncClient(awsClientConfig(runContext), CloudWatchLogsClient.builder()).build();
     }
 
     @VisibleForTesting
@@ -273,9 +276,7 @@ public class Invoke extends AbstractConnection implements RunnableTask<Output> {
         // same pool settings as ConnectionUtils, plus read timeout and keepalive for a connection silent up to 15 min
         return builder
             .httpClientBuilder(
-                serviceDefaults -> ApacheHttpClient.builder()
-                    .maxConnections(100)
-                    .connectionTimeout(Duration.ofSeconds(10))
+                serviceDefaults -> ConnectionUtils.apacheHttpClientBuilder(clientConfig)
                     .socketTimeout(rSocketTimeout)
                     .tcpKeepAlive(true)
                     .build()
