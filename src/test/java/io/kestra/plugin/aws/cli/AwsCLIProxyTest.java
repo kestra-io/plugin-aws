@@ -53,8 +53,8 @@ class AwsCLIProxyTest {
         assertEquals("http://user:p%40ss@proxy.example.com:3128", env.get("HTTP_PROXY"));
         assertEquals("http://user:p%40ss@proxy.example.com:3128", env.get("https_proxy"));
         assertEquals("http://user:p%40ss@proxy.example.com:3128", env.get("http_proxy"));
-        assertEquals("", env.get("NO_PROXY"));
-        assertEquals("", env.get("no_proxy"));
+        assertEquals("169.254.169.254,fd00:ec2::254", env.get("NO_PROXY"));
+        assertEquals("169.254.169.254,fd00:ec2::254", env.get("no_proxy"));
     }
 
     @Test

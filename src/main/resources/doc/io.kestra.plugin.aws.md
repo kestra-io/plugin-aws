@@ -27,7 +27,7 @@ The [default credentials provider chain](https://docs.aws.amazon.com/sdk-for-jav
 
 Set `region` on each task. Most tasks also accept `endpointOverride` for connecting to custom or locally hosted endpoints such as LocalStack.
 
-Use `proxy` to route the AWS calls through an HTTP proxy with optional Basic authentication. It is used only when `address` is set and `port` is then required; `type` must be `HTTP`. When a proxy is set, the JVM proxy properties and the `HTTP_PROXY` / `NO_PROXY` environment variables are ignored. `cli.AwsCLI` exports it as `HTTPS_PROXY` / `https_proxy` and `HTTP_PROXY` / `http_proxy`; a pair that `env` already sets in either case is kept.
+Use `proxy` to route the AWS calls through an HTTP proxy with optional Basic authentication. It is used only when `address` is set and `port` is then required; `type` must be `HTTP`. When a proxy is set, the JVM proxy properties and the `HTTP_PROXY` / `NO_PROXY` environment variables are ignored. `cli.AwsCLI` exports it as `HTTPS_PROXY` / `https_proxy` and `HTTP_PROXY` / `http_proxy`; a pair that `env` already sets in either case is kept. It also exports `NO_PROXY` / `no_proxy` with only the EC2 instance metadata endpoints (`169.254.169.254,fd00:ec2::254`), unless `env` sets either of them, so an inherited worker value cannot bypass the proxy while instance-role credentials are still fetched directly.
 
 ## Tasks
 
