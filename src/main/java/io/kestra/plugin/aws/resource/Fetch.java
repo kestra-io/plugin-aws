@@ -1,6 +1,5 @@
 package io.kestra.plugin.aws.resource;
 
-import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -322,7 +321,7 @@ public class Fetch extends AbstractConnection implements RunnableTask<ResourceFe
             return document.asBoolean();
         }
         if (document.isNumber()) {
-            BigDecimal number = document.asNumber().bigDecimalValue();
+            var number = document.asNumber().bigDecimalValue();
             if (number.stripTrailingZeros().scale() <= 0) {
                 return number.longValue();
             }
