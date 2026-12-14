@@ -160,6 +160,7 @@ public class Downloads extends AbstractS3Object implements RunnableTask<Download
             .type(List.class.getName())
             .region(this.region)
             .endpointOverride(this.endpointOverride)
+            .proxy(this.proxy)
             .compatibilityMode(this.compatibilityMode)
             .forcePathStyle(this.forcePathStyle)
             .accessKeyId(this.accessKeyId)

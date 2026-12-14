@@ -4,7 +4,6 @@ import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.aws.shared.AbstractConnection;
@@ -15,25 +14,16 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
-import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
-import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
-import software.amazon.awssdk.auth.credentials.AwsSessionCredentials;
-import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
-import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.auth.credentials.AwsCredentials;
 import software.amazon.awssdk.auth.signer.Aws4Signer;
 import software.amazon.awssdk.auth.signer.params.Aws4SignerParams;
 import software.amazon.awssdk.http.ExecutableHttpRequest;
 import software.amazon.awssdk.http.HttpExecuteRequest;
 import software.amazon.awssdk.http.HttpExecuteResponse;
-import software.amazon.awssdk.http.SdkHttpClient;
 import software.amazon.awssdk.http.SdkHttpFullRequest;
 import software.amazon.awssdk.http.SdkHttpMethod;
-import software.amazon.awssdk.http.apache.ApacheHttpClient;
 import software.amazon.awssdk.regions.Region;
-import software.amazon.awssdk.services.sts.StsClient;
-import software.amazon.awssdk.services.sts.StsClientBuilder;
-import software.amazon.awssdk.services.sts.model.AssumeRoleRequest;
-import software.amazon.awssdk.services.sts.model.Credentials;
+import software.amazon.awssdk.utils.SdkAutoCloseable;
 
 @SuperBuilder
 @ToString
@@ -43,68 +33,6 @@ import software.amazon.awssdk.services.sts.model.Credentials;
 public abstract class AbstractS3Files extends AbstractConnection {
 
     private static final String S3_FILES_SERVICE = "s3files";
-
-    protected AwsCredentialsProvider credentialsProvider(AbstractConnection.AwsClientConfig cfg) {
-        if (cfg.stsRoleArn() != null) {
-            return stsCredentialsProvider(cfg);
-        }
-
-        if (cfg.accessKeyId() != null && cfg.secretKeyId() != null) {
-            if (cfg.sessionToken() != null) {
-                return StaticCredentialsProvider.create(
-                    AwsSessionCredentials.create(cfg.accessKeyId(), cfg.secretKeyId(), cfg.sessionToken())
-                );
-            }
-            return StaticCredentialsProvider.create(
-                AwsBasicCredentials.create(cfg.accessKeyId(), cfg.secretKeyId())
-            );
-        }
-
-        return DefaultCredentialsProvider.create();
-    }
-
-    private AwsCredentialsProvider stsCredentialsProvider(AbstractConnection.AwsClientConfig cfg) {
-        StsClientBuilder stsBuilder = StsClient.builder()
-            .region(Region.of(cfg.region()));
-
-        if (cfg.stsEndpointOverride() != null) {
-            URI stsEndpointUri = URI.create(cfg.stsEndpointOverride());
-            ConnectionUtils.rejectLinkLocalMetadataHost(stsEndpointUri);
-            stsBuilder.endpointOverride(stsEndpointUri);
-        }
-
-        if (cfg.accessKeyId() != null && cfg.secretKeyId() != null) {
-            stsBuilder.credentialsProvider(
-                StaticCredentialsProvider.create(
-                    AwsBasicCredentials.create(cfg.accessKeyId(), cfg.secretKeyId())
-                )
-            );
-        }
-
-        try (StsClient stsClient = stsBuilder.build()) {
-            AssumeRoleRequest.Builder req = AssumeRoleRequest.builder()
-                .roleArn(cfg.stsRoleArn())
-                .roleSessionName(
-                    cfg.stsRoleSessionName() != null
-                        ? cfg.stsRoleSessionName()
-                        : "kestra-s3files-session"
-                )
-                .durationSeconds(
-                    (int) (cfg.stsRoleSessionDuration() != null
-                        ? cfg.stsRoleSessionDuration().getSeconds()
-                        : Duration.ofMinutes(15).getSeconds())
-                );
-
-            if (cfg.stsRoleExternalId() != null) {
-                req.externalId(cfg.stsRoleExternalId());
-            }
-
-            Credentials c = stsClient.assumeRole(req.build()).credentials();
-            return StaticCredentialsProvider.create(
-                AwsSessionCredentials.create(c.accessKeyId(), c.secretAccessKey(), c.sessionToken())
-            );
-        }
-    }
 
     // HTTP request execution
 
@@ -162,8 +90,19 @@ public abstract class AbstractS3Files extends AbstractConnection {
 
         SdkHttpFullRequest unsignedRequest = requestBuilder.build();
 
+        // The provider may own an STS client: close it once the credentials are resolved.
+        AwsCredentials credentials;
+        var provider = ConnectionUtils.credentialsProvider(cfg);
+        try {
+            credentials = provider.resolveCredentials();
+        } finally {
+            if (provider instanceof SdkAutoCloseable closeable) {
+                closeable.close();
+            }
+        }
+
         Aws4SignerParams signerParams = Aws4SignerParams.builder()
-            .awsCredentials(credentialsProvider(cfg).resolveCredentials())
+            .awsCredentials(credentials)
             .signingName(S3_FILES_SERVICE)
             .signingRegion(region)
             .build();
@@ -171,7 +110,7 @@ public abstract class AbstractS3Files extends AbstractConnection {
         // TODO: replace Aws4Signer (deprecated) with the generated s3files SDK client once published to Maven Central
         SdkHttpFullRequest signedRequest = Aws4Signer.create().sign(unsignedRequest, signerParams);
 
-        try (SdkHttpClient httpClient = ApacheHttpClient.create()) {
+        try (var httpClient = ConnectionUtils.apacheHttpClientBuilder(cfg).build()) {
             ExecutableHttpRequest executableRequest = httpClient.prepareRequest(
                 HttpExecuteRequest.builder()
                     .request(signedRequest)

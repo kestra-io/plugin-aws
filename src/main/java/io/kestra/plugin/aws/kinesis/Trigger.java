@@ -7,8 +7,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 
-import org.slf4j.Logger;
+import com.google.common.annotations.VisibleForTesting;
 
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -16,7 +17,6 @@ import io.kestra.core.models.conditions.ConditionContext;
 import io.kestra.core.models.executions.Execution;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.triggers.*;
-import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.aws.shared.AbstractConnectionInterface;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -92,6 +92,26 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
     )
     @PluginProperty(group = "advanced")
     private Property<String> endpointOverride;
+
+    @Schema(
+        title = "HTTP proxy used by the AWS clients this trigger builds",
+        description = """
+            Routes the AWS SDK calls made by the clients this trigger builds, including STS, through an HTTP proxy. The proxy is used only when `address` is set, and `port` is then required.
+            `type` defaults to `DIRECT` and must be set to `HTTP`: `DIRECT` and `SOCKS` are rejected when `address` is set. When `username` is set, it is sent to the proxy with the optional `password` using Basic authentication.
+            When a proxy is set, the JVM proxy properties and the `HTTP_PROXY` / `NO_PROXY` environment variables are ignored.
+
+            ```yaml
+            proxy:
+              type: HTTP
+              address: proxy.example.com
+              port: 3128
+              username: "{{ secret('PROXY_USERNAME') }}"
+              password: "{{ secret('PROXY_PASSWORD') }}"
+            ```"""
+    )
+    @PluginProperty(group = "connection")
+    @ToString.Exclude
+    private ProxyConfiguration proxy;
 
     @Schema(
         title = "AWS STS Role",
@@ -186,10 +206,33 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
     @Schema(title = "Poll duration")
     private Property<Duration> pollDuration = Property.ofValue(Duration.ofSeconds(1));
 
+    @VisibleForTesting
+    Consume consumeTask() {
+        return Consume.builder()
+            .streamName(this.streamName)
+            .iteratorType(this.iteratorType)
+            .startingSequenceNumber(this.startingSequenceNumber)
+            .maxRecords(this.maxRecords)
+            .maxDuration(this.maxDuration)
+            .pollDuration(this.pollDuration)
+            .accessKeyId(accessKeyId)
+            .secretKeyId(secretKeyId)
+            .region(region)
+            .sessionToken(sessionToken)
+            .endpointOverride(endpointOverride)
+            .proxy(proxy)
+            .stsRoleArn(stsRoleArn)
+            .stsRoleExternalId(stsRoleExternalId)
+            .stsRoleSessionName(stsRoleSessionName)
+            .stsEndpointOverride(stsEndpointOverride)
+            .stsRoleSessionDuration(stsRoleSessionDuration)
+            .build();
+    }
+
     @Override
     public Optional<Execution> evaluate(ConditionContext conditionContext, TriggerContext context) throws Exception {
-        RunContext runContext = conditionContext.getRunContext();
-        Logger logger = runContext.logger();
+        var runContext = conditionContext.getRunContext();
+        var logger = runContext.logger();
 
         var rStream = runContext.render(streamName).as(String.class).orElseThrow();
         var rRegion = runContext.render(region).as(String.class).orElse("");
@@ -205,24 +248,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
             }
         });
 
-        Consume consume = Consume.builder()
-            .streamName(this.streamName)
-            .iteratorType(this.iteratorType)
-            .startingSequenceNumber(this.startingSequenceNumber)
-            .maxRecords(this.maxRecords)
-            .maxDuration(this.maxDuration)
-            .pollDuration(this.pollDuration)
-            .accessKeyId(accessKeyId)
-            .secretKeyId(secretKeyId)
-            .region(region)
-            .sessionToken(sessionToken)
-            .endpointOverride(endpointOverride)
-            .stsRoleArn(stsRoleArn)
-            .stsRoleExternalId(stsRoleExternalId)
-            .stsRoleSessionName(stsRoleSessionName)
-            .stsEndpointOverride(stsEndpointOverride)
-            .stsRoleSessionDuration(stsRoleSessionDuration)
-            .build();
+        var consume = consumeTask();
 
         Consume.Output output = consume.run(runContext, sequences, shardOrder(previousState, streamScope));
 
