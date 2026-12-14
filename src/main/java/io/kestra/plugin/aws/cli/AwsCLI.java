@@ -1,10 +1,14 @@
 package io.kestra.plugin.aws.cli;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import com.google.common.annotations.VisibleForTesting;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.models.annotations.Example;
@@ -33,7 +37,14 @@ import lombok.experimental.SuperBuilder;
 @NoArgsConstructor
 @Schema(
     title = "Execute AWS CLI commands in a task",
-    description = "Runs one or more AWS CLI statements inside the configured task runner (default Docker with amazon/aws-cli). Exports rendered AWS credentials/region to the process env, honors stsRole* fields, and sets AWS_DEFAULT_OUTPUT to outputFormat (default json). Use outputFiles to persist generated files."
+    description = """
+        Runs one or more AWS CLI statements inside the configured task runner (default Docker with amazon/aws-cli).
+        Exports rendered AWS credentials/region to the process env, honors stsRole* fields, and sets AWS_DEFAULT_OUTPUT to outputFormat (default json).
+        Use outputFiles to persist generated files.
+        When `proxy` is set, it is exported as `HTTPS_PROXY` / `https_proxy` and `HTTP_PROXY` / `http_proxy`; a pair that `env` already sets in either case is kept.
+        `NO_PROXY` / `no_proxy` are also exported, unless `env` sets either of them, with only the EC2 instance metadata endpoints (`169.254.169.254,fd00:ec2::254`).
+        This replaces an inherited value (Process runner) that could bypass the proxy, while instance-role credentials are still fetched directly.
+        The task runner runs the CLI in a container by default, so `localhost` or `127.0.0.1` as `proxy.address` points to the container itself, not to the worker host."""
 )
 @Plugin(
     examples = {
@@ -110,6 +121,8 @@ import lombok.experimental.SuperBuilder;
 )
 public class AwsCLI extends AbstractConnection implements RunnableTask<ScriptOutput>, NamespaceFilesInterface, InputFilesInterface, OutputFilesInterface {
     private static final String DEFAULT_IMAGE = "amazon/aws-cli";
+    // botocore sends instance metadata calls through HTTP(S)_PROXY unless NO_PROXY lists them, unlike the SDK clients.
+    static final String IMDS_NO_PROXY = "169.254.169.254,fd00:ec2::254";
 
     @Schema(
         title = "AWS CLI commands",
@@ -239,7 +252,8 @@ public class AwsCLI extends AbstractConnection implements RunnableTask<ScriptOut
         return builder.build();
     }
 
-    private Map<String, String> getEnv(RunContext runContext) throws IllegalVariableEvaluationException {
+    @VisibleForTesting
+    Map<String, String> getEnv(RunContext runContext) throws IllegalVariableEvaluationException {
         Map<String, String> envs = new HashMap<>();
 
         if (this.accessKeyId != null) {
@@ -264,11 +278,48 @@ public class AwsCLI extends AbstractConnection implements RunnableTask<ScriptOut
 
         envs.put("AWS_DEFAULT_OUTPUT", this.outputFormat.toString());
 
+        // Reuse the lib rendering so proxy validation is identical to the SDK clients. The URL carries credentials: never log it.
+        var rProxy = this.awsClientConfig(runContext).proxy();
+        if (rProxy != null) {
+            var proxyUrl = proxyUrl(rProxy);
+            // Either case set by the user wins for that pair, so a user-provided value is never overridden by ours.
+            for (var name : List.of("HTTPS_PROXY", "HTTP_PROXY")) {
+                if (this.env == null || !(this.env.containsKey(name) || this.env.containsKey(name.toLowerCase()))) {
+                    envs.put(name, proxyUrl);
+                    envs.put(name.toLowerCase(), proxyUrl);
+                }
+            }
+            // The Process runner inherits the worker NO_PROXY: replace it, unless the user chose a value, keeping only instance metadata direct.
+            if (this.env == null || !(this.env.containsKey("NO_PROXY") || this.env.containsKey("no_proxy"))) {
+                envs.put("NO_PROXY", IMDS_NO_PROXY);
+                envs.put("no_proxy", IMDS_NO_PROXY);
+            }
+        }
+
         if (this.env != null) {
             envs.putAll(this.env);
         }
 
         return envs;
+    }
+
+    static String proxyUrl(AwsProxyConfig proxy) {
+        var url = new StringBuilder("http://");
+        if (proxy.username() != null) {
+            url.append(encode(proxy.username()));
+            if (proxy.password() != null && !proxy.password().isEmpty()) {
+                url.append(':').append(encode(proxy.password()));
+            }
+            url.append('@');
+        }
+        // The lib strips the brackets of an IPv6 literal, the URL needs them back.
+        var host = proxy.host().contains(":") ? "[" + proxy.host() + "]" : proxy.host();
+        return url.append(host).append(':').append(proxy.port()).toString();
+    }
+
+    private static String encode(String value) {
+        // URLEncoder targets form encoding: a space must be %20 in a URL userinfo.
+        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
     }
 
     public enum CredentialSource {
