@@ -86,6 +86,16 @@ class AwsCLIProxyTest {
     }
 
     @Test
+    void userEnvIsRenderedOnce() throws Exception {
+        var env = cli().proxy(proxy("proxy.example.com").build())
+            .env(Map.of("{{ name }}", "{{ value }}"))
+            .build().getEnv(runContextFactory.of(Map.of("name", "HTTPS_PROXY", "value", "{{ name }}")));
+
+        assertEquals("{{ name }}", env.get("HTTPS_PROXY"));
+        assertFalse(env.containsKey("https_proxy"));
+    }
+
+    @Test
     void userLowercaseEnvWins() throws Exception {
         var env = cli().proxy(proxy("proxy.example.com").build())
             .env(Map.of("http_proxy", "http://mine:1"))
