@@ -56,7 +56,7 @@ class FetchIntegrationTest extends AbstractFlociTest {
                 .overrideConfiguration(config -> config.retryStrategy(AwsRetryStrategy.doNotRetry()))
                 .build()
         ) {
-            // Floci creates a local index in each region at startup.
+            // Floci creates a local index in its default region at startup.
             var index = explorer.getIndex(request ->
             {
             });
