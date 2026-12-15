@@ -16,9 +16,9 @@ import software.amazon.awssdk.utils.SdkAutoCloseable;
 
 // Adds the endpoint, port and database name Resource Explorer omits. Each region is listed once per type, then joined by ARN.
 final class DatabaseEndpoints implements AutoCloseable {
-    static final String RDS_INSTANCE = "rds:db";
-    static final String RDS_CLUSTER = "rds:cluster";
-    static final String REDSHIFT_CLUSTER = "redshift:cluster";
+    private static final String RDS_INSTANCE = "rds:db";
+    private static final String RDS_CLUSTER = "rds:cluster";
+    private static final String REDSHIFT_CLUSTER = "redshift:cluster";
 
     @FunctionalInterface
     interface ClientFactory<C extends SdkAutoCloseable> {

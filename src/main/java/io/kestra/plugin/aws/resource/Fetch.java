@@ -2,7 +2,6 @@ package io.kestra.plugin.aws.resource;
 
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -35,8 +34,11 @@ import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 import reactor.core.publisher.Flux;
+import software.amazon.awssdk.awscore.client.builder.AwsClientBuilder;
+import software.amazon.awssdk.awscore.exception.AwsServiceException;
 import software.amazon.awssdk.awscore.retry.AwsRetryStrategy;
 import software.amazon.awssdk.core.document.Document;
+import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.rds.RdsClient;
@@ -51,6 +53,7 @@ import software.amazon.awssdk.services.resourceexplorer2.model.Resource;
 import software.amazon.awssdk.services.resourceexplorer2.model.ResourceNotFoundException;
 import software.amazon.awssdk.services.resourceexplorer2.model.ResourceProperty;
 import software.amazon.awssdk.services.resourceexplorer2.model.SearchFilter;
+import software.amazon.awssdk.services.resourceexplorer2.model.ThrottlingException;
 import software.amazon.awssdk.services.resourceexplorer2.model.UnauthorizedException;
 import software.amazon.awssdk.services.resourceexplorer2.model.ValidationException;
 
@@ -69,7 +72,8 @@ import software.amazon.awssdk.services.resourceexplorer2.model.ValidationExcepti
 
         **IAM**: `resource-explorer-2:GetIndex`, `resource-explorer-2:GetDefaultView`, `resource-explorer-2:GetView` and `resource-explorer-2:Search` are needed to check the prerequisites and list resources. \
         RDS and Redshift endpoints are added when `rds:DescribeDBInstances`, `rds:DescribeDBClusters` and `redshift:DescribeClusters` are allowed. \
-        Without them a warning is logged and the resources are kept without endpoints.
+        Without them a warning is logged and the resources are kept without endpoints. \
+        `endpointOverride` applies to the Resource Explorer, RDS and Redshift clients.
 
         `type` keeps the Resource Explorer format `service:resource-type` (for example `ec2:instance` or `s3:bucket`). \
         `labels` are the resource tags and `region` is empty for global resources. \
@@ -135,6 +139,7 @@ public class Fetch extends AbstractConnection implements RunnableTask<ResourceFe
     private static final int PAGE_SIZE = 500;
     private static final String DEFAULT_VIEW = "default";
     private static final String TAGS_PROPERTY = "tags";
+    private static final Pattern EXACT_TYPE = Pattern.compile("^[a-z0-9-]+:[a-z0-9./_-]+$");
     private static final String GLOBAL_REGION = "global";
     private static final List<Pattern> DEFAULT_ARNS = List.of(
         Pattern.compile("^arn:[^:]+:iam::[0-9]*:role/aws-service-role/.+"),
@@ -169,9 +174,15 @@ public class Fetch extends AbstractConnection implements RunnableTask<ResourceFe
         var rRegion = runContext.render(region).as(String.class).orElse(null);
         var rViewArn = runContext.render(viewArn).as(String.class).filter(StringUtils::isNotBlank).orElse(null);
 
+        var rConfig = awsClientConfig(runContext);
+
         try (
-            var client = resourceExplorerClient(runContext);
-            var endpoints = new DatabaseEndpoints(runContext.logger(), region -> rdsClient(runContext, region), region -> redshiftClient(runContext, region))
+            var client = resourceExplorerClient(rConfig);
+            var endpoints = new DatabaseEndpoints(
+                runContext.logger(),
+                resourceRegion -> rdsClient(rConfig, resourceRegion),
+                resourceRegion -> redshiftClient(rConfig, resourceRegion)
+            )
         ) {
             var resources = Flux.defer(() ->
             {
@@ -208,7 +219,7 @@ public class Fetch extends AbstractConnection implements RunnableTask<ResourceFe
         }
 
         var view = client.getView(request -> request.viewArn(resolvedViewArn)).view();
-        if (!view.hasIncludedProperties() || view.includedProperties().stream().noneMatch(property -> TAGS_PROPERTY.equals(property.name()))) {
+        if (!view.hasIncludedProperties() || view.includedProperties().stream().noneMatch(property -> TAGS_PROPERTY.equalsIgnoreCase(property.name()))) {
             throw new IllegalStateException(
                 "The Resource Explorer view '%s' does not include tags, so labels and excludeLabels cannot work. Add the tags property to the view or use another view."
                     .formatted(resolvedViewArn)
@@ -216,13 +227,14 @@ public class Fetch extends AbstractConnection implements RunnableTask<ResourceFe
         }
     }
 
-    // Exact types are pushed to Resource Explorer, one query each. Globs cannot be, so they are matched by the filter.
+    // Only exact types that pass a strict character check are pushed to Resource Explorer, one query each, so no input can alter the query.
+    // Globs and anything else are matched by the filter.
     private static List<String> serverSideQueries(ResourceFilter filter) {
         var types = filter.includeTypes();
-        if (types.isEmpty() || types.stream().anyMatch(type -> type.contains("*") || type.contains("?"))) {
+        if (types.isEmpty() || !types.stream().allMatch(type -> EXACT_TYPE.matcher(type).matches())) {
             return List.of("");
         }
-        return types.stream().map(type -> "resourcetype:%s".formatted(type.toLowerCase(Locale.ROOT))).distinct().toList();
+        return types.stream().map("resourcetype:%s"::formatted).distinct().toList();
     }
 
     // Pages are fetched on demand, so maxResults stops the paging.
@@ -237,7 +249,7 @@ public class Fetch extends AbstractConnection implements RunnableTask<ResourceFe
         return Flux.fromIterable(client.listResourcesPaginator(request.build()).resources());
     }
 
-    private static RuntimeException toScopeError(SdkException e, String rViewArn) {
+    private static IllegalStateException toScopeError(SdkException e, String rViewArn) {
         var view = rViewArn == null ? "the default view" : "the view '%s'".formatted(rViewArn);
         if (e instanceof UnauthorizedException) {
             return new IllegalStateException(
@@ -259,10 +271,26 @@ public class Fetch extends AbstractConnection implements RunnableTask<ResourceFe
         }
         if (e instanceof ValidationException) {
             return new IllegalStateException(
-                "Resource Explorer rejected the request for %s: %s Check viewArn and the type filters.".formatted(view, e.getMessage()), e
+                "Resource Explorer rejected the request for %s. Check viewArn and the type filters. Details: %s".formatted(view, e.getMessage()), e
             );
         }
-        return e;
+        if (e instanceof ThrottlingException) {
+            return new IllegalStateException(
+                "Resource Explorer is still throttling the credentials after the SDK retries. Retry later, or narrow includeTypes. Details: %s".formatted(e.getMessage()), e
+            );
+        }
+        // An unknown, deleted or expired access key, or a bad signature, is a plain 403 service error, not AccessDeniedException.
+        if (e instanceof AwsServiceException serviceError && serviceError.statusCode() == 403) {
+            return new IllegalStateException(
+                "AWS rejected the credentials. Check accessKeyId, secretKeyId and sessionToken, or the role and environment credentials. Details: %s".formatted(e.getMessage()), e
+            );
+        }
+        if (e instanceof SdkClientException) {
+            return new IllegalStateException(
+                "The AWS request for %s could not be sent. Check region, endpointOverride, network access and that credentials are configured. Details: %s".formatted(view, e.getMessage()), e
+            );
+        }
+        return new IllegalStateException("Resource Explorer failed for %s. Details: %s".formatted(view, e.getMessage()), e);
     }
 
     private static CloudResource toCloudResource(Resource resource) {
@@ -342,25 +370,22 @@ public class Fetch extends AbstractConnection implements RunnableTask<ResourceFe
     }
 
     @VisibleForTesting
-    ResourceExplorer2Client resourceExplorerClient(RunContext runContext) throws IllegalVariableEvaluationException {
-        return ConnectionUtils.configureSyncClient(awsClientConfig(runContext), ResourceExplorer2Client.builder())
-            .overrideConfiguration(config -> config.retryStrategy(AwsRetryStrategy.adaptiveRetryStrategy()))
-            .build();
+    ResourceExplorer2Client resourceExplorerClient(AwsClientConfig rConfig) throws IllegalVariableEvaluationException {
+        return adaptiveRetries(ConnectionUtils.configureSyncClient(rConfig, ResourceExplorer2Client.builder())).build();
     }
 
     @VisibleForTesting
-    RdsClient rdsClient(RunContext runContext, String region) throws IllegalVariableEvaluationException {
-        return ConnectionUtils.configureSyncClient(awsClientConfig(runContext), RdsClient.builder())
-            .region(Region.of(region))
-            .overrideConfiguration(config -> config.retryStrategy(AwsRetryStrategy.adaptiveRetryStrategy()))
-            .build();
+    RdsClient rdsClient(AwsClientConfig rConfig, String region) throws IllegalVariableEvaluationException {
+        return adaptiveRetries(ConnectionUtils.configureSyncClient(rConfig, RdsClient.builder()).region(Region.of(region))).build();
     }
 
     @VisibleForTesting
-    RedshiftClient redshiftClient(RunContext runContext, String region) throws IllegalVariableEvaluationException {
-        return ConnectionUtils.configureSyncClient(awsClientConfig(runContext), RedshiftClient.builder())
-            .region(Region.of(region))
-            .overrideConfiguration(config -> config.retryStrategy(AwsRetryStrategy.adaptiveRetryStrategy()))
-            .build();
+    RedshiftClient redshiftClient(AwsClientConfig rConfig, String region) throws IllegalVariableEvaluationException {
+        return adaptiveRetries(ConnectionUtils.configureSyncClient(rConfig, RedshiftClient.builder()).region(Region.of(region))).build();
+    }
+
+    // Large accounts hit the ListResources and Describe rate limits, which the adaptive strategy backs off from.
+    private static <B extends AwsClientBuilder<B, ?>> B adaptiveRetries(B builder) {
+        return builder.overrideConfiguration(config -> config.retryStrategy(AwsRetryStrategy.adaptiveRetryStrategy()));
     }
 }

@@ -42,6 +42,7 @@ import software.amazon.awssdk.services.resourceexplorer2.model.IndexType;
 import software.amazon.awssdk.services.resourceexplorer2.model.ListResourcesRequest;
 import software.amazon.awssdk.services.resourceexplorer2.model.ListResourcesResponse;
 import software.amazon.awssdk.services.resourceexplorer2.model.Resource;
+import software.amazon.awssdk.services.resourceexplorer2.model.ResourceExplorer2Exception;
 import software.amazon.awssdk.services.resourceexplorer2.model.ResourceNotFoundException;
 import software.amazon.awssdk.services.resourceexplorer2.model.ResourceProperty;
 import software.amazon.awssdk.services.resourceexplorer2.model.UnauthorizedException;
@@ -117,9 +118,9 @@ class FetchTest {
 
     private static Fetch spyWith(Fetch task, ResourceExplorer2Client explorer, RdsClient rds, RedshiftClient redshift) throws Exception {
         var spy = spy(task);
-        doReturn(explorer).when(spy).resourceExplorerClient(any(RunContext.class));
-        doReturn(rds).when(spy).rdsClient(any(RunContext.class), any());
-        doReturn(redshift).when(spy).redshiftClient(any(RunContext.class), any());
+        doReturn(explorer).when(spy).resourceExplorerClient(any());
+        doReturn(rds).when(spy).rdsClient(any(), any());
+        doReturn(redshift).when(spy).redshiftClient(any(), any());
         return spy;
     }
 
@@ -202,6 +203,10 @@ class FetchTest {
         var globExplorer = explorerReturning(page(null));
         spyWith(task().includeTypes(Property.ofValue(List.of("rds:*"))).build(), globExplorer, null, null).run(runContext);
         verify(globExplorer).listResources(argThat((ListResourcesRequest request) -> request.filters() == null));
+
+        var injectedExplorer = explorerReturning(page(null));
+        spyWith(task().includeTypes(Property.ofValue(List.of("s3:bucket region:us-east-1"))).build(), injectedExplorer, null, null).run(runContext);
+        verify(injectedExplorer).listResources(argThat((ListResourcesRequest request) -> request.filters() == null));
     }
 
     @Test
@@ -277,8 +282,8 @@ class FetchTest {
         var spy = spyWith(task().build(), explorer, null, null);
         spy.run(runContext);
 
-        verify(spy, never()).rdsClient(any(RunContext.class), any());
-        verify(spy, never()).redshiftClient(any(RunContext.class), any());
+        verify(spy, never()).rdsClient(any(), any());
+        verify(spy, never()).redshiftClient(any(), any());
     }
 
     @Test
@@ -353,5 +358,26 @@ class FetchTest {
         var error = assertThrows(IllegalStateException.class, () -> spyWith(task().build(), explorer, null, null).run(runContext));
         assertThat(error.getMessage(), allOf(containsString(VIEW_ARN), containsString("does not include tags")));
         verify(explorer, never()).listResources(any(ListResourcesRequest.class));
+    }
+
+    @Test
+    void rejectedCredentialsFailWithActionableMessage() throws Exception {
+        var runContext = runContextFactory.of();
+        var explorer = newExplorer();
+        doThrow(ResourceExplorer2Exception.builder().statusCode(403).message("The security token included in the request is invalid.").build())
+            .when(explorer).getIndex(any(GetIndexRequest.class));
+
+        var error = assertThrows(IllegalStateException.class, () -> spyWith(task().build(), explorer, null, null).run(runContext));
+        assertThat(error.getMessage(), allOf(containsString("AWS rejected the credentials."), containsString("security token included in the request is invalid")));
+    }
+
+    @Test
+    void unexpectedServiceErrorFailsWithPlainMessage() throws Exception {
+        var runContext = runContextFactory.of();
+        var explorer = newExplorer();
+        doThrow(ResourceExplorer2Exception.builder().statusCode(500).message("Internal failure").build()).when(explorer).listResources(any(ListResourcesRequest.class));
+
+        var error = assertThrows(IllegalStateException.class, () -> spyWith(task().build(), explorer, null, null).run(runContext));
+        assertThat(error.getMessage(), is("Resource Explorer failed for the default view. Details: Internal failure"));
     }
 }
