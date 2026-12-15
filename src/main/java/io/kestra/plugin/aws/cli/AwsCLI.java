@@ -255,6 +255,7 @@ public class AwsCLI extends AbstractConnection implements RunnableTask<ScriptOut
     @VisibleForTesting
     Map<String, String> getEnv(RunContext runContext) throws IllegalVariableEvaluationException {
         Map<String, String> envs = new HashMap<>();
+        Map<String, String> rEnv = this.env == null ? Map.of() : runContext.renderMap(this.env);
 
         if (this.accessKeyId != null) {
             envs.put("AWS_ACCESS_KEY_ID", runContext.render(this.accessKeyId).as(String.class).orElseThrow());
@@ -284,21 +285,19 @@ public class AwsCLI extends AbstractConnection implements RunnableTask<ScriptOut
             var proxyUrl = proxyUrl(rProxy);
             // Either case set by the user wins for that pair, so a user-provided value is never overridden by ours.
             for (var name : List.of("HTTPS_PROXY", "HTTP_PROXY")) {
-                if (this.env == null || !(this.env.containsKey(name) || this.env.containsKey(name.toLowerCase()))) {
+                if (!rEnv.containsKey(name) && !rEnv.containsKey(name.toLowerCase())) {
                     envs.put(name, proxyUrl);
                     envs.put(name.toLowerCase(), proxyUrl);
                 }
             }
             // The Process runner inherits the worker NO_PROXY: replace it, unless the user chose a value, keeping only instance metadata direct.
-            if (this.env == null || !(this.env.containsKey("NO_PROXY") || this.env.containsKey("no_proxy"))) {
+            if (!rEnv.containsKey("NO_PROXY") && !rEnv.containsKey("no_proxy")) {
                 envs.put("NO_PROXY", IMDS_NO_PROXY);
                 envs.put("no_proxy", IMDS_NO_PROXY);
             }
         }
 
-        if (this.env != null) {
-            envs.putAll(this.env);
-        }
+        envs.putAll(rEnv);
 
         return envs;
     }
