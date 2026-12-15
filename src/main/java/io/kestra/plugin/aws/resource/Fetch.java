@@ -348,11 +348,9 @@ public class Fetch extends AbstractConnection implements RunnableTask<ResourceFe
             .build();
     }
 
-    // endpointOverride targets Resource Explorer only, so RDS and Redshift use their regional endpoints.
     @VisibleForTesting
     RdsClient rdsClient(RunContext runContext, String region) throws IllegalVariableEvaluationException {
         return ConnectionUtils.configureSyncClient(awsClientConfig(runContext), RdsClient.builder())
-            .endpointOverride(null)
             .region(Region.of(region))
             .overrideConfiguration(config -> config.retryStrategy(AwsRetryStrategy.adaptiveRetryStrategy()))
             .build();
@@ -361,7 +359,6 @@ public class Fetch extends AbstractConnection implements RunnableTask<ResourceFe
     @VisibleForTesting
     RedshiftClient redshiftClient(RunContext runContext, String region) throws IllegalVariableEvaluationException {
         return ConnectionUtils.configureSyncClient(awsClientConfig(runContext), RedshiftClient.builder())
-            .endpointOverride(null)
             .region(Region.of(region))
             .overrideConfiguration(config -> config.retryStrategy(AwsRetryStrategy.adaptiveRetryStrategy()))
             .build();
