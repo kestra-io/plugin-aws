@@ -2,6 +2,7 @@ package io.kestra.plugin.aws.resource;
 
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -230,7 +231,7 @@ public class Fetch extends AbstractConnection implements RunnableTask<ResourceFe
     // Only exact types that pass a strict character check are pushed to Resource Explorer, one query each, so no input can alter the query.
     // Globs and anything else are matched by the filter.
     private static List<String> serverSideQueries(ResourceFilter filter) {
-        var types = filter.includeTypes();
+        var types = filter.includeTypes().stream().map(type -> type.toLowerCase(Locale.ROOT)).toList();
         if (types.isEmpty() || !types.stream().allMatch(type -> EXACT_TYPE.matcher(type).matches())) {
             return List.of("");
         }
