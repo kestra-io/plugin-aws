@@ -94,7 +94,7 @@ dependencies {
     api 'software.amazon.awssdk:redshift'
 
     // Shared resource filter, record and writer of the cloud Fetch tasks
-    api 'io.kestra.plugin:plugin-cloud-providers-lib:1.0.0-SNAPSHOT'
+    api 'io.kestra.plugin:plugin-cloud-providers-lib:1.0.0'
 }
 
 /**********************************************************************************************************************\
