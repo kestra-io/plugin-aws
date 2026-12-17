@@ -1,0 +1,8 @@
+group: io.kestra.plugin.aws.resource
+name: "resource"
+title: "AWS Resources"
+description: "Tasks to inventory the resources of an AWS account with AWS Resource Explorer, written as one record per resource with the same fields as the GCP and Azure resource tasks."
+videos: []
+createdBy: "Kestra Core Team"
+managedBy: "Kestra Core Team"
+body: "Use `Fetch` to write one record per resource to internal storage."
