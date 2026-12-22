@@ -65,6 +65,12 @@ Single-module plugin. Source packages under `io.kestra.plugin`:
 - `io.kestra.plugin.aws.bedrock.ConverseStream`
 - `io.kestra.plugin.aws.bedrock.InvokeModel`
 - `io.kestra.plugin.aws.bedrock.ListFoundationModels`
+- `io.kestra.plugin.aws.guardduty.Archive`
+- `io.kestra.plugin.aws.guardduty.Get`
+- `io.kestra.plugin.aws.guardduty.List`
+- `io.kestra.plugin.aws.guardduty.ListDetectors`
+- `io.kestra.plugin.aws.guardduty.Trigger`
+- `io.kestra.plugin.aws.guardduty.UpdateFeedback`
 - `io.kestra.plugin.aws.healthlake.CreateDatastore`
 - `io.kestra.plugin.aws.healthlake.DeleteDatastore`
 - `io.kestra.plugin.aws.healthlake.DescribeDatastore`

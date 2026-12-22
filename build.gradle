@@ -88,6 +88,8 @@ dependencies {
     // AWS SDK — AWS Cost Explorer (incl. Cost Anomaly Detection) and AWS Budgets
     api 'software.amazon.awssdk:costexplorer'
     api 'software.amazon.awssdk:budgets'
+    // AWS SDK — Amazon GuardDuty
+    api 'software.amazon.awssdk:guardduty'
     // AWS SDK - Resource Explorer 2 (resource listing) and RDS / Redshift (endpoint enrichment)
     api 'software.amazon.awssdk:resourceexplorer2'
     api 'software.amazon.awssdk:rds'

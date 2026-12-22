@@ -43,6 +43,8 @@ For managed Kafka workloads, `msk` integrates with Amazon MSK: `CreateCluster`, 
 
 For FinOps workloads, `billing` reads AWS Cost Explorer and AWS Budgets: `GetCostAndUsage` returns cost and usage grouped by service, account or tag, `GetCostForecast` forecasts future spend, and `GetAnomalies` lists the anomalies detected by Cost Anomaly Detection, while `DescribeBudgets` and `DescribeBudget` return budgets with their actual and forecasted spend. `BudgetThresholdTrigger` starts a flow once per budget period when a budget's actual or forecasted spend crosses a percentage of its limit, and `AnomalyTrigger` starts a flow with the cost anomalies it has not reported yet. Cost Explorer is a paid API ($0.01 per request), so keep `maxPages` low; the Budgets API is free.
 
+For security workloads, `guardduty` works with Amazon GuardDuty findings: `List` and `Get` read them, `Archive` moves them out of the active queue or back into it, `UpdateFeedback` marks them as useful or not, and `ListDetectors` returns the detector ID of a region. A `Trigger` starts a flow on new or updated findings.
+
 ## Inventory resources with Resource Explorer
 
 `resource.Fetch` lists the resources of an account with AWS Resource Explorer and writes one Ion record per resource to internal storage. The region needs an aggregator index and a user-owned default view that includes tags, or a `viewArn`.
