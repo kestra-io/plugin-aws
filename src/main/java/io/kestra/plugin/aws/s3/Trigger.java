@@ -5,7 +5,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Optional;
-import java.util.stream.Stream;
 
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.google.common.annotations.VisibleForTesting;
@@ -25,6 +24,7 @@ import io.kestra.plugin.aws.utils.KillableClientHolder;
 import io.kestra.plugin.aws.utils.TriggerKilledException;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Min;
 import lombok.*;
 import lombok.experimental.SuperBuilder;
 
@@ -205,10 +205,12 @@ public class Trigger extends AbstractTrigger
 
     @Builder.Default
     @Schema(
-        title = "The maximum number of files to retrieve at once"
+        title = "Max files",
+        description = """
+            The maximum number of objects to process per evaluation. The remaining new or updated objects are processed on later evaluations. Only the first `maxKeys` objects of the listing are considered. Defaults to 25, minimum 1."""
     )
     @PluginProperty(group = "execution")
-    private Property<Integer> maxFiles = Property.ofValue(25);
+    private Property<@Min(1) Integer> maxFiles = Property.ofValue(25);
 
     @Schema(
         title = "State key",
@@ -254,7 +256,8 @@ public class Trigger extends AbstractTrigger
             .expectedBucketOwner(this.expectedBucketOwner)
             .regexp(this.regexp)
             .filter(this.filter)
-            .maxFiles(this.maxFiles)
+            // maxFiles applies to the objects that fire, after comparing the listing with the state
+            .maxFiles(Property.ofValue(Integer.MAX_VALUE))
             .stsRoleArn(this.stsRoleArn)
             .stsRoleSessionName(this.stsRoleSessionName)
             .stsRoleExternalId(this.stsRoleExternalId)
@@ -296,6 +299,7 @@ public class Trigger extends AbstractTrigger
         var rStateKey = runContext.render(stateKey).as(String.class).orElse(StatefulTriggerService.defaultKey(context.getNamespace(), context.getFlowId(), id));
         var rStateTtl = runContext.render(stateTtl).as(Duration.class);
         var rBucket = runContext.render(bucket).as(String.class).orElse("");
+        var rMaxFiles = runContext.render(maxFiles).as(Integer.class).orElse(25);
 
         var task = listTask();
 
@@ -309,31 +313,43 @@ public class Trigger extends AbstractTrigger
         // State as read, to roll back the objects whose action fails so the next poll picks them up again.
         var stateAsRead = new HashMap<>(previousState);
 
-        var candidates = run.getObjects().stream()
-            .filter(object -> !S3Service.isDirectoryMarker(object))
-            .flatMap(throwFunction(object ->
-            {
-                var uri = stateUri(rBucket, object.getKey());
+        var candidates = new ArrayList<TriggeredObject>();
+        var deferred = 0;
+        for (var object : run.getObjects()) {
+            if (S3Service.isDirectoryMarker(object)) {
+                continue;
+            }
 
-                Instant modifiedAt = Optional.ofNullable(object.getLastModified()).orElse(Instant.now());
-                String version = Optional.ofNullable(object.getEtag()).orElse(String.valueOf(modifiedAt.toEpochMilli()));
+            var uri = stateUri(rBucket, object.getKey());
 
-                var candidate = StatefulTriggerService.Entry.candidate(uri, version, modifiedAt);
-                var change = computeAndUpdateState(previousState, candidate, rOn);
+            Instant modifiedAt = Optional.ofNullable(object.getLastModified()).orElse(Instant.now());
+            String version = Optional.ofNullable(object.getEtag()).orElse(String.valueOf(modifiedAt.toEpochMilli()));
 
-                if (change.fire()) {
-                    var changeType = change.isNew() ? ChangeType.CREATE : ChangeType.UPDATE;
+            var candidate = StatefulTriggerService.Entry.candidate(uri, version, modifiedAt);
+            var change = computeAndUpdateState(previousState, candidate, rOn);
 
-                    return Stream.of(
-                        TriggeredObject.builder()
-                            .object(object)
-                            .changeType(changeType)
-                            .build()
-                    );
-                }
-                return Stream.empty();
-            }))
-            .toList();
+            if (!change.fire()) {
+                continue;
+            }
+
+            if (candidates.size() >= rMaxFiles) {
+                // over the limit: leave the state as it was so the object fires on a later evaluation
+                restoreState(previousState, stateAsRead, uri);
+                deferred++;
+                continue;
+            }
+
+            candidates.add(
+                TriggeredObject.builder()
+                    .object(object)
+                    .changeType(change.isNew() ? ChangeType.CREATE : ChangeType.UPDATE)
+                    .build()
+            );
+        }
+
+        if (deferred > 0) {
+            runContext.logger().warn("{} objects exceeded the maxFiles limit ({}), they will be processed on a later evaluation.", deferred, rMaxFiles);
+        }
 
         // Only fired objects move, so a seen sibling must not block a new one.
         S3Service.moveTargets(candidates.stream().map(TriggeredObject::toObject).toList(), this.action, this.moveTo, runContext, this);
@@ -402,6 +418,17 @@ public class Trigger extends AbstractTrigger
         return String.format("s3://%s/%s", rBucket, key);
     }
 
+    private static void restoreState(
+        java.util.Map<String, StatefulTriggerService.Entry> state,
+        java.util.Map<String, StatefulTriggerService.Entry> stateAsRead,
+        String uri) {
+        if (stateAsRead.containsKey(uri)) {
+            state.put(uri, stateAsRead.get(uri));
+        } else {
+            state.remove(uri);
+        }
+    }
+
     /** Restores the state entry as read and drops the unused download, so the object is picked up again on the next poll. */
     private static void retryNextPoll(
         RunContext runContext,
@@ -409,12 +436,7 @@ public class Trigger extends AbstractTrigger
         java.util.Map<String, StatefulTriggerService.Entry> stateAsRead,
         String rBucket,
         TriggeredObject triggered) {
-        var uri = stateUri(rBucket, triggered.toObject().getKey());
-        if (stateAsRead.containsKey(uri)) {
-            state.put(uri, stateAsRead.get(uri));
-        } else {
-            state.remove(uri);
-        }
+        restoreState(state, stateAsRead, stateUri(rBucket, triggered.toObject().getKey()));
 
         if (triggered.toObject().getUri() != null) {
             try {
