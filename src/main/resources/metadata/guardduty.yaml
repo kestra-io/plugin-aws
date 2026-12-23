@@ -1,0 +1,8 @@
+group: io.kestra.plugin.aws.guardduty
+name: "guardduty"
+title: "AWS GuardDuty"
+description: "Tasks to list, read, archive and rate Amazon GuardDuty findings, plus a trigger that starts a flow on new or updated findings, so security triage and remediation can run in a Kestra flow."
+body: ""
+videos: []
+createdBy: "Kestra Core Team"
+managedBy: "Kestra Core Team"
