@@ -40,10 +40,11 @@ criteria:
 
 ## Trigger
 
-`Trigger` polls GuardDuty every `interval` (default `PT5M`) and starts one execution with the new findings, oldest update first, in `trigger.findings`.
+`Trigger` polls GuardDuty every `interval` (default `PT5M`) and starts one execution for the new findings. `trigger.uri` is an ION file in internal storage with the full findings, oldest update first. `trigger.ids` and `trigger.count` hold their IDs and number.
 
 - **First poll.** It starts from the current time. Existing findings do not start an execution until GuardDuty updates them.
+- **Paused trigger.** A trigger that is enabled again resumes from its last poll, so it reports the findings updated in the meantime. Delete its KV entry to start again from the current time.
 - **Updated findings.** GuardDuty updates a finding when it sees the same activity again. Each update fires again.
-- **Late findings.** Each poll reads again the `lookback` period before the previous poll (default `PT1H`). Findings already reported do not fire twice.
+- **Late findings.** Each poll reads again the `lookback` period before the previous poll (default `PT1H`, at most `P1D`). Findings already reported do not fire twice.
 - **Many findings.** An execution gets at most `maxResults` findings (default 50). The next polls report the others.
-- **State.** The findings already reported are saved in the namespace KV store after the execution is created, so a failed poll reports its findings again. Set `stateKey` to keep the state when you rename the flow or the trigger.
+- **State.** The findings already reported are saved in the namespace KV store. If reading GuardDuty or storing the findings fails, the next poll reports them again. Set `stateKey` to keep the state when you rename the flow or the trigger.

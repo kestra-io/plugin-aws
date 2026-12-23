@@ -1,5 +1,9 @@
 package io.kestra.plugin.aws.guardduty;
 
+import java.io.BufferedOutputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.net.URI;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -10,12 +14,14 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import com.google.common.collect.Lists;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
+import io.kestra.core.serializers.FileSerde;
 
 import software.amazon.awssdk.core.SdkPojo;
 import software.amazon.awssdk.core.util.SdkAutoConstructList;
@@ -99,6 +105,17 @@ final class GuardDutyService {
             .map(GuardDutyService::toMap)
             .collect(Collectors.toMap(finding -> (String) finding.get("id"), Function.identity(), (first, second) -> first));
         return batch.stream().map(findingsById::get).filter(Objects::nonNull).toList();
+    }
+
+    /** Writes the findings to an ION file in internal storage. A lazy stream keeps only one batch in memory. */
+    static URI store(RunContext runContext, Stream<Map<String, Object>> findings) throws IOException {
+        var tempFile = runContext.workingDir().createTempFile(".ion").toFile();
+        try (var out = new BufferedOutputStream(new FileOutputStream(tempFile), FileSerde.BUFFER_SIZE)) {
+            for (var iterator = findings.iterator(); iterator.hasNext();) {
+                FileSerde.write(out, iterator.next());
+            }
+        }
+        return runContext.storage().putFile(tempFile);
     }
 
     /** GuardDuty ends its pagination with an empty token, not only with a missing one. */

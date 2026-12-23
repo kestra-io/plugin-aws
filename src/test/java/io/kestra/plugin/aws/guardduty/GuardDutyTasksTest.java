@@ -1,7 +1,5 @@
 package io.kestra.plugin.aws.guardduty;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -75,8 +73,8 @@ class GuardDutyTasksTest {
         assertThat(output.getCount(), is(2));
         assertThat(output.getTruncated(), is(false));
         assertThat(output.getFindings(), nullValue());
-        try (var reader = new BufferedReader(new InputStreamReader(runContext.storage().getFile(output.getUri())))) {
-            var stored = FileSerde.readAll(reader, Map.class).collectList().block();
+        try (var file = runContext.storage().getFile(output.getUri())) {
+            var stored = FileSerde.readAll(file, Map.class).collectList().block();
             assertThat(stored.stream().map(finding -> finding.get("id")).toList(), contains("f-1", "f-2"));
         }
         server.verify(

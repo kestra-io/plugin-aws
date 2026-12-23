@@ -1,11 +1,8 @@
 package io.kestra.plugin.aws.guardduty;
 
-import java.io.BufferedOutputStream;
-import java.io.FileOutputStream;
-import java.io.IOException;
 import java.net.URI;
-import java.util.ArrayList;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
@@ -14,7 +11,6 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.models.tasks.common.FetchType;
 import io.kestra.core.runners.RunContext;
-import io.kestra.core.serializers.FileSerde;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Max;
@@ -191,9 +187,9 @@ public class List extends AbstractFindingTask implements RunnableTask<List.Outpu
                 .truncated(listed.truncated());
             if (rHydrate) {
                 switch (rFetchType) {
-                    case FETCH -> output.findings(fetch(client, rDetectorId, listed.ids()));
-                    case FETCH_ONE -> output.finding(fetch(client, rDetectorId, listed.ids()).stream().findFirst().orElse(null));
-                    case STORE -> output.uri(store(runContext, client, rDetectorId, listed.ids()));
+                    case FETCH -> output.findings(findings(client, rDetectorId, listed.ids()).toList());
+                    case FETCH_ONE -> output.finding(findings(client, rDetectorId, listed.ids()).findFirst().orElse(null));
+                    case STORE -> output.uri(GuardDutyService.store(runContext, findings(client, rDetectorId, listed.ids())));
                     case NONE -> {
                     }
                 }
@@ -202,24 +198,8 @@ public class List extends AbstractFindingTask implements RunnableTask<List.Outpu
         }
     }
 
-    private static java.util.List<Map<String, Object>> fetch(GuardDutyClient client, String detectorId, java.util.List<String> ids) {
-        var findings = new ArrayList<Map<String, Object>>();
-        for (var batch : GuardDutyService.batches(ids)) {
-            findings.addAll(GuardDutyService.getFindings(client, detectorId, batch));
-        }
-        return findings;
-    }
-
-    private static URI store(RunContext runContext, GuardDutyClient client, String detectorId, java.util.List<String> ids) throws IOException {
-        var tempFile = runContext.workingDir().createTempFile(".ion").toFile();
-        try (var out = new BufferedOutputStream(new FileOutputStream(tempFile), FileSerde.BUFFER_SIZE)) {
-            for (var batch : GuardDutyService.batches(ids)) {
-                for (var finding : GuardDutyService.getFindings(client, detectorId, batch)) {
-                    FileSerde.write(out, finding);
-                }
-            }
-        }
-        return runContext.storage().putFile(tempFile);
+    private static Stream<Map<String, Object>> findings(GuardDutyClient client, String detectorId, java.util.List<String> ids) {
+        return GuardDutyService.batches(ids).stream().flatMap(batch -> GuardDutyService.getFindings(client, detectorId, batch).stream());
     }
 
     @Builder

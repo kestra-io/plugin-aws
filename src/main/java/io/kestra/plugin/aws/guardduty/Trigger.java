@@ -1,5 +1,6 @@
 package io.kestra.plugin.aws.guardduty;
 
+import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -47,10 +48,10 @@ import software.amazon.awssdk.services.guardduty.model.OrderBy;
 @Schema(
     title = "Trigger a flow on new or updated GuardDuty findings",
     description = """
-        Polls GuardDuty and starts one execution with all the findings created or updated since the previous poll. The first poll starts from the current \
-        time, so existing findings do not start an execution until GuardDuty updates them. A finding fires again each time GuardDuty updates it, for example \
-        when the same activity is seen again. The findings already reported are remembered in the namespace KV store, and that state is saved only after the \
-        execution is created, so a failed poll reports its findings again instead of losing them."""
+        Polls GuardDuty and starts one execution for the findings created or updated since the previous poll, with their full content in an ION file in \
+        internal storage. The first poll starts from the current time, so existing findings do not start an execution until GuardDuty updates them. \
+        A finding fires again each time GuardDuty updates it, for example when the same activity is seen again. The findings already reported are remembered \
+        in the namespace KV store. If reading GuardDuty or storing the findings fails, the next poll reports them again."""
 )
 @Plugin(
     examples = {
@@ -64,7 +65,7 @@ import software.amazon.awssdk.services.guardduty.model.OrderBy;
                 tasks:
                   - id: notify
                     type: io.kestra.plugin.core.log.Log
-                    message: "{{ trigger.count }} new GuardDuty finding(s): {{ trigger.findings | jq('.[].title') }}"
+                    message: "{{ trigger.count }} new GuardDuty finding(s), stored in {{ trigger.uri }}"
 
                 triggers:
                   - id: on_finding
@@ -83,6 +84,7 @@ import software.amazon.awssdk.services.guardduty.model.OrderBy;
 )
 public class Trigger extends AbstractGuardDutyTrigger implements TriggerOutput<Trigger.Output> {
     static final Duration DEFAULT_LOOKBACK = Duration.ofHours(1);
+    static final Duration MAX_LOOKBACK = Duration.ofDays(1);
     static final int DEFAULT_MAX_RESULTS = 50;
     static final int MAX_MAX_RESULTS = 1000;
 
@@ -140,7 +142,8 @@ public class Trigger extends AbstractGuardDutyTrigger implements TriggerOutput<T
         title = "Lookback",
         description = """
             How far before the previous poll each poll reads again, to catch the findings that GuardDuty makes visible late. \
-            Findings already reported do not fire twice. Default `PT1H`."""
+            Findings already reported do not fire twice. Default `PT1H`, between `PT0S` and `P1D`: a longer period makes each poll slower and closer to the \
+            AWS request limits."""
     )
     @NotNull
     @Builder.Default
@@ -164,8 +167,8 @@ public class Trigger extends AbstractGuardDutyTrigger implements TriggerOutput<T
     public Optional<Execution> evaluate(ConditionContext conditionContext, TriggerContext context) throws Exception {
         var runContext = conditionContext.getRunContext();
         var rLookback = runContext.render(lookback).as(Duration.class).orElse(DEFAULT_LOOKBACK);
-        if (rLookback.isNegative()) {
-            throw new IllegalArgumentException("lookback must not be negative, got " + rLookback);
+        if (rLookback.isNegative() || rLookback.compareTo(MAX_LOOKBACK) > 0) {
+            throw new IllegalArgumentException("lookback must be between PT0S and P1D, got " + rLookback);
         }
         var rStateKey = runContext.render(stateKey).as(String.class)
             .orElse(StatefulTriggerService.defaultKey(context.getNamespace(), context.getFlowId(), id));
@@ -196,10 +199,15 @@ public class Trigger extends AbstractGuardDutyTrigger implements TriggerOutput<T
             return Optional.empty();
         }
 
-        var output = Output.builder().findings(poll.findings()).count(poll.findings().size()).build();
+        // in a file, because Kestra 2.x refuses a trigger event above 1 MiB, and the state is already saved by then
+        var output = Output.builder()
+            .uri(GuardDutyService.store(runContext, poll.findings().stream()))
+            .ids(poll.findings().stream().map(finding -> (String) finding.get("id")).toList())
+            .count(poll.findings().size())
+            .build();
         var execution = TriggerService.generateExecution(this, conditionContext, context, output);
 
-        // saved only once the execution exists, so a failure before this point reports the findings again
+        // saved last, so the next poll reports the findings again when reading or storing them failed
         StatefulTriggerService.writeState(runContext, rStateKey, state, Optional.empty());
         return Optional.of(execution);
     }
@@ -294,8 +302,14 @@ public class Trigger extends AbstractGuardDutyTrigger implements TriggerOutput<T
     @Builder
     @Getter
     public static class Output implements io.kestra.core.models.tasks.Output {
-        @Schema(title = "Findings", description = "The new or updated findings, oldest update first, with the field names of the GuardDuty API.")
-        private final List<Map<String, Object>> findings;
+        @Schema(
+            title = "Stored findings URI",
+            description = "Internal storage URI of an ION file with the full findings, oldest update first, with the field names of the GuardDuty API."
+        )
+        private final URI uri;
+
+        @Schema(title = "Finding IDs", description = "In the same order as the stored findings.")
+        private final List<String> ids;
 
         @Schema(title = "Finding count")
         private final Integer count;

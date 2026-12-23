@@ -1,6 +1,9 @@
 package io.kestra.plugin.aws.guardduty;
 
+import java.io.File;
+import java.io.IOException;
 import java.net.Proxy;
+import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -12,6 +15,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.MappingBuilder;
@@ -23,6 +27,7 @@ import io.kestra.core.models.executions.Execution;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.triggers.StatefulTriggerService;
 import io.kestra.core.runners.RunContextFactory;
+import io.kestra.core.serializers.FileSerde;
 import io.kestra.core.storages.kv.KVValueAndMetadata;
 import io.kestra.core.utils.IdUtils;
 import io.kestra.core.utils.TestsUtils;
@@ -35,6 +40,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.*;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.spy;
 
 /** Runs the trigger with the real GuardDuty client against WireMock, and the real namespace KV store for its state. */
@@ -100,6 +106,59 @@ class TriggerTest {
         // c has the timestamp of findings already reported, and a was updated
         stub(new Finding("b", minutes(1)), new Finding("c", minutes(1)), new Finding("a", minutes(12)));
         assertThat(ids(evaluate(trigger, context, minutes(15))), contains("c", "a"));
+    }
+
+    @Test
+    void givenFindings_whenEvaluate_thenStoresThemInAFileInsteadOfTheExecution() throws Exception {
+        var trigger = trigger().build();
+        var context = context(trigger);
+        stub();
+        evaluate(trigger, context, T0);
+        stub(new Finding("a", minutes(1)), new Finding("b", minutes(2)));
+
+        var variables = evaluate(trigger, context, minutes(5)).orElseThrow().getTrigger().getVariables();
+
+        // Kestra 2.x refuses a trigger event above 1 MiB, so the full findings must stay out of it
+        assertThat(variables.keySet(), containsInAnyOrder("uri", "ids", "count"));
+        try (var file = context.getKey().getRunContext().storage().getFile(URI.create(variables.get("uri").toString()))) {
+            var stored = FileSerde.readAll(file, Map.class).collectList().block();
+            assertThat(stored.stream().map(finding -> finding.get("id")).toList(), contains("a", "b"));
+            assertThat(stored.getFirst().get("severity"), is(9.1));
+        }
+    }
+
+    @Test
+    void givenStorageFails_whenEvaluate_thenFindingsAreReportedByTheNextPoll() throws Exception {
+        var trigger = trigger().build();
+        var context = context(trigger);
+        stub();
+        evaluate(trigger, context, T0);
+        stub(new Finding("a", minutes(1)));
+        var runContext = spy(context.getKey().getRunContext());
+        var storage = spy(runContext.storage());
+        doReturn(storage).when(runContext).storage();
+        doThrow(new IOException("storage is down")).when(storage).putFile(ArgumentMatchers.any(File.class));
+        var failing = Map.entry(context.getKey().withRunContext(runContext), context.getValue());
+
+        var error = assertThrows(IOException.class, () -> evaluate(trigger, failing, minutes(5)));
+
+        assertThat(error.getMessage(), is("storage is down"));
+        assertThat(ids(evaluate(trigger, context, minutes(10))), contains("a"));
+    }
+
+    @Test
+    void givenLookbackOutOfBounds_whenEvaluate_thenFails() throws Exception {
+        for (var lookback : List.of(Duration.ofSeconds(-1), Duration.ofDays(1).plusSeconds(1))) {
+            var trigger = trigger().lookback(Property.ofValue(lookback)).build();
+            var context = context(trigger);
+
+            var error = assertThrows(IllegalArgumentException.class, () -> evaluate(trigger, context, T0));
+
+            assertThat(error.getMessage(), containsString("lookback must be between"));
+        }
+        stub();
+        var longest = trigger().lookback(Property.ofValue(Duration.ofDays(1))).build();
+        assertThat(evaluate(longest, context(longest), T0), is(Optional.empty()));
     }
 
     @Test
@@ -288,8 +347,7 @@ class TriggerTest {
 
     @SuppressWarnings("unchecked")
     private static List<String> ids(Optional<Execution> execution) {
-        var findings = (List<Map<String, Object>>) execution.orElseThrow().getTrigger().getVariables().get("findings");
-        return findings.stream().map(finding -> (String) finding.get("id")).toList();
+        return (List<String>) execution.orElseThrow().getTrigger().getVariables().get("ids");
     }
 
     private static List<String> state(Trigger trigger, Map.Entry<ConditionContext, io.kestra.core.models.triggers.Trigger> context) {
