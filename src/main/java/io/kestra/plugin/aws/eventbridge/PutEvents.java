@@ -6,6 +6,7 @@ import java.net.URISyntaxException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -152,7 +153,8 @@ public class PutEvents extends AbstractConnection implements RunnableTask<PutEve
 
         List<Entry> entryList = readEntryList(runContext, entries);
 
-        PutEventsResponse putEventsResponse = putEvents(runContext, entryList);
+        // the output keeps the entries as written, the request gets the rendered ones
+        PutEventsResponse putEventsResponse = putEvents(runContext, renderInlineEntries(runContext, entryList));
 
         // Set metrics
         runContext.metric(Timer.of("eventbridge.put.events.duration", Duration.ofNanos(System.nanoTime() - start)));
@@ -197,7 +199,7 @@ public class PutEvents extends AbstractConnection implements RunnableTask<PutEve
     private PutEventsResponse putEvents(RunContext runContext, List<Entry> entryList) throws Exception {
         try (var eventBridgeClient = client(runContext)) {
             var requestEntries = entryList.stream()
-                .map(throwFunction(entry -> entry.toRequestEntry(runContext)))
+                .map(throwFunction(Entry::toRequestEntry))
                 .toList();
 
             var allResponseEntries = new ArrayList<PutEventsResultEntry>();
@@ -244,6 +246,24 @@ public class PutEvents extends AbstractConnection implements RunnableTask<PutEve
         }
 
         throw new IllegalVariableEvaluationException("Invalid event type '" + entries.getClass() + "'");
+    }
+
+    // Inline entries are rendered here, once. Entries read from a file are not rendered.
+    @SuppressWarnings("unchecked")
+    private List<Entry> renderInlineEntries(RunContext runContext, List<Entry> entryList) throws IllegalVariableEvaluationException {
+        if (!(entries instanceof List<?> inline)) {
+            return entryList;
+        }
+
+        var rendered = new ArrayList<Entry>(entryList.size());
+        for (var i = 0; i < entryList.size(); i++) {
+            rendered.add(
+                inline.get(i) instanceof Map<?, ?> map
+                    ? MAPPER.convertValue(runContext.render((Map<String, Object>) map), Entry.class)
+                    : entryList.get(i)
+            );
+        }
+        return rendered;
     }
 
     @Builder

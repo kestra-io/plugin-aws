@@ -5,6 +5,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -182,7 +183,8 @@ public class PutRecords extends AbstractKinesis implements RunnableTask<PutRecor
             );
 
             var position = new int[] { 0 };
-            forEachRecord(runContext, record -> batcher.add(record, toEntry(runContext, record, position[0]++)));
+            // the output keeps the record as written, the request gets the rendered one
+            forEachRecord(runContext, (record, rendered) -> batcher.add(record, toEntry(rendered, position[0]++)));
             batcher.flush();
         } catch (Exception e) {
             failure = e;
@@ -240,18 +242,20 @@ public class PutRecords extends AbstractKinesis implements RunnableTask<PutRecor
         throw new IllegalArgumentException("Either streamName or streamArn has to be set.");
     }
 
-    static PutRecordsRequestEntry toEntry(RunContext runContext, Record record, int position) throws IllegalVariableEvaluationException {
+    static PutRecordsRequestEntry toEntry(Record record, int position) {
         if (record.getData() == null) {
             throw new IllegalArgumentException("Record at position " + position + " has no data, set it on every record");
         }
-        var entry = record.toPutRecordsRequestEntry(runContext);
+        var entry = record.toPutRecordsRequestEntry();
         if (Strings.isNullOrEmpty(entry.partitionKey())) {
             throw new IllegalArgumentException("Record at position " + position + " has no partitionKey, set it on every record");
         }
         return entry;
     }
 
-    // Reads an ION file lazily so only the current request is held in memory; inline lists are already in the flow.
+    // Reads an ION file lazily so only the current request is held in memory, and its records are not rendered.
+    // Inline records are rendered one at a time, so a rendering error keeps the results of the requests already sent.
+    @SuppressWarnings("unchecked")
     private void forEachRecord(RunContext runContext, RecordConsumer consumer) throws Exception {
         if (records instanceof String uri) {
             var from = new URI(runContext.render(uri));
@@ -260,17 +264,21 @@ public class PutRecords extends AbstractKinesis implements RunnableTask<PutRecor
             }
             try (var inputStream = new BufferedInputStream(runContext.storage().getFile(from), FileSerde.BUFFER_SIZE)) {
                 for (var record : FileSerde.readAll(inputStream, Record.class).toIterable()) {
-                    consumer.accept(record);
+                    consumer.accept(record, record);
                 }
             }
             return;
         }
 
-        if (records instanceof List) {
-            List<Record> list = MAPPER.convertValue(records, new TypeReference<>() {
+        if (records instanceof List<?> inline) {
+            List<Record> list = MAPPER.convertValue(inline, new TypeReference<>() {
             });
-            for (var record : list) {
-                consumer.accept(record);
+            for (var i = 0; i < list.size(); i++) {
+                var record = list.get(i);
+                var rendered = inline.get(i) instanceof Map<?, ?> map
+                    ? MAPPER.convertValue(runContext.render((Map<String, Object>) map), Record.class)
+                    : record;
+                consumer.accept(record, rendered);
             }
             return;
         }
@@ -290,7 +298,7 @@ public class PutRecords extends AbstractKinesis implements RunnableTask<PutRecor
 
     @FunctionalInterface
     private interface RecordConsumer {
-        void accept(Record record) throws Exception;
+        void accept(Record record, Record rendered) throws Exception;
     }
 
     // Counts the results and keeps the first few failures, so the error message stays small for large inputs.

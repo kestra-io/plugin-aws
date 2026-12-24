@@ -104,7 +104,7 @@ public class Publish extends AbstractSns implements RunnableTask<Publish.Output>
                 .readAs(runContext, Message.class, msg -> JacksonMapper.toMap(msg, Message.class))
                 .map(throwFunction(message ->
                 {
-                    var publishRequest = message.to(PublishRequest.builder().topicArn(topicArn), runContext);
+                    var publishRequest = message.to(PublishRequest.builder().topicArn(topicArn));
                     snsClient.publish(publishRequest);
                     return 1;
                 }))

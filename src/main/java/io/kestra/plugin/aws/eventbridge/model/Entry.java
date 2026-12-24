@@ -7,9 +7,7 @@ import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.models.annotations.PluginProperty;
-import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.JacksonMapper;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -56,7 +54,7 @@ public class Entry {
 
     @Schema(
         title = "Detail payload",
-        description = "Event detail as JSON string or map; rendered then serialized to JSON."
+        description = "Event detail as JSON string or map; a map is serialized to JSON."
     )
     @PluginProperty(dynamic = true, group = "advanced")
     @JsonAlias("Detail")
@@ -70,30 +68,24 @@ public class Entry {
     @JsonAlias("Resources")
     private List<String> resources;
 
-    public PutEventsRequestEntry toRequestEntry(RunContext runContext) throws IllegalVariableEvaluationException, JsonProcessingException {
-        var source = runContext.render(this.source);
-        var busName = runContext.render(eventBusName);
-        var type = runContext.render(detailType);
-        var json = jsonValue(runContext, detail);
-        var renderedResources = resources != null ? runContext.render(resources) : null;
-
+    // Values are not rendered here: PutEvents renders inline entries, entries read from a file are kept as is
+    public PutEventsRequestEntry toRequestEntry() throws JsonProcessingException {
         return PutEventsRequestEntry.builder()
-            .eventBusName(busName)
+            .eventBusName(eventBusName)
             .source(source)
-            .detailType(type)
-            .detail(json)
-            .resources(renderedResources)
+            .detailType(detailType)
+            .detail(jsonValue(detail))
+            .resources(resources)
             .build();
     }
 
-    @SuppressWarnings("unchecked")
-    private String jsonValue(RunContext runContext, Object event) throws IllegalVariableEvaluationException, JsonProcessingException {
-        if (event instanceof String) {
-            return runContext.render((String) event);
+    private String jsonValue(Object event) throws JsonProcessingException {
+        if (event instanceof String string) {
+            return string;
         } else if (event instanceof Map) {
-            return OBJECT_MAPPER.writeValueAsString(runContext.render((Map<String, Object>) event));
+            return OBJECT_MAPPER.writeValueAsString(event);
         }
 
-        throw new IllegalVariableEvaluationException("Invalid event type '" + event.getClass() + "'");
+        throw new IllegalArgumentException("Invalid event type '" + event.getClass() + "'");
     }
 }
