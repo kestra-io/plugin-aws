@@ -84,17 +84,42 @@ class PutEventsBatchingUnitTest {
     void testResourcesPebbleRendering() throws Exception {
         var runContext = runContextFactory.of(java.util.Map.of("flowId", "my-flow", "env", "prod"));
 
-        var entry = Entry.builder()
-            .source("custom.test")
-            .detailType("unit-test")
-            .detail("{\"key\": \"val\"}")
-            .resources(List.of(
+        var entry = java.util.Map.of(
+            "source", "custom.test",
+            "detailType", "unit-test",
+            "detail", "{\"key\": \"val\"}",
+            "resources", List.of(
                 "arn:aws:events:us-east-1:123456789012:rule/{{ flowId }}",
                 "arn:aws:events:us-east-1:123456789012:event-bus/{{ env }}-bus"
-            ))
-            .build();
+            )
+        );
 
-        var requestEntry = entry.toRequestEntry(runContext);
+        var mockClient = mock(EventBridgeClient.class);
+        when(mockClient.putEvents(any(PutEventsRequest.class)))
+            .thenReturn(
+                PutEventsResponse.builder()
+                    .entries(List.of(PutEventsResultEntry.builder().eventId("id-1").build()))
+                    .failedEntryCount(0)
+                    .build()
+            );
+
+        var spyTask = spy(
+            PutEvents.builder()
+                .id("unit-test-put-events")
+                .type(PutEvents.class.getName())
+                .entries(List.of(entry))
+                .region(Property.ofValue("us-east-1"))
+                .accessKeyId(Property.ofValue("test-key"))
+                .secretKeyId(Property.ofValue("test-secret"))
+                .build()
+        );
+        doReturn(mockClient).when(spyTask).client(any());
+
+        spyTask.run(runContext);
+
+        var captor = ArgumentCaptor.forClass(PutEventsRequest.class);
+        verify(mockClient).putEvents(captor.capture());
+        var requestEntry = captor.getValue().entries().getFirst();
 
         assertEquals(
             List.of(

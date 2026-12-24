@@ -114,7 +114,7 @@ public class Publish extends AbstractSqs implements RunnableTask<Publish.Output>
                     var batchNum = batchCounter.incrementAndGet();
                     var entries = new ArrayList<SendMessageBatchRequestEntry>(batch.size());
                     for (int i = 0; i < batch.size(); i++) {
-                        entries.add(batch.get(i).toBatchEntry(String.valueOf(i), runContext));
+                        entries.add(batch.get(i).toBatchEntry(String.valueOf(i)));
                     }
                     var batchRequest = SendMessageBatchRequest.builder()
                         .queueUrl(queueUrl)

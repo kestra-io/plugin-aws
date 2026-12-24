@@ -4,9 +4,7 @@ import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.base.Strings;
 
-import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.models.annotations.PluginProperty;
-import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.JacksonMapper;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -51,10 +49,8 @@ public class Record {
     @JsonAlias("Data")
     private String data;
 
-    public PutRecordsRequestEntry toPutRecordsRequestEntry(RunContext runContext) throws IllegalVariableEvaluationException {
-        var partitionKey = runContext.render(this.partitionKey);
-        var explicitHashKey = runContext.render(this.explicitHashKey);
-        var data = runContext.render(this.data);
+    // Values are not rendered here: PutRecords renders inline records, records read from a file are kept as is
+    public PutRecordsRequestEntry toPutRecordsRequestEntry() {
         PutRecordsRequestEntry.Builder builder = PutRecordsRequestEntry.builder()
             .data(SdkBytes.fromUtf8String(data))
             .partitionKey(partitionKey);

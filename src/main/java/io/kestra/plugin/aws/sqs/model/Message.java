@@ -1,12 +1,8 @@
 package io.kestra.plugin.aws.sqs.model;
 
-import java.io.IOException;
-
 import com.fasterxml.jackson.core.JsonProcessingException;
 
-import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.models.annotations.PluginProperty;
-import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.JacksonMapper;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -24,9 +20,9 @@ public class Message implements io.kestra.core.models.tasks.Output {
     @Schema(
         title = "The message data",
         description = """
-            Accepts a string (Pebble-templated, e.g. "{{ inputs.payload }}") or a structured value \
+            Accepts a string (e.g. "{{ inputs.payload }}") or a structured value \
             (map, list) that is serialized to JSON before sending. \
-            String values are rendered at runtime; non-string values are passed through Jackson.\
+            Expressions written in the flow are rendered once; messages read from a file are sent as stored.\
             """
     )
     @PluginProperty(group = "main")
@@ -45,28 +41,29 @@ public class Message implements io.kestra.core.models.tasks.Output {
     @PluginProperty(group = "advanced")
     private Integer delaySeconds;
 
-    public SendMessageRequest to(SendMessageRequest.Builder builder, RunContext runContext) throws IllegalVariableEvaluationException, IOException {
+    // Values are not rendered here: Data already renders inline messages, records read from a file are kept as is
+    public SendMessageRequest to(SendMessageRequest.Builder builder) throws JsonProcessingException {
         return builder
-            .messageBody(toMessageBody(runContext))
-            .messageGroupId(runContext.render(groupId))
-            .messageDeduplicationId(runContext.render(deduplicationId))
+            .messageBody(toMessageBody())
+            .messageGroupId(groupId)
+            .messageDeduplicationId(deduplicationId)
             .delaySeconds(delaySeconds)
             .build();
     }
 
-    public SendMessageBatchRequestEntry toBatchEntry(String id, RunContext runContext) throws IllegalVariableEvaluationException, IOException {
+    public SendMessageBatchRequestEntry toBatchEntry(String id) throws JsonProcessingException {
         return SendMessageBatchRequestEntry.builder()
             .id(id)
-            .messageBody(toMessageBody(runContext))
-            .messageGroupId(runContext.render(groupId))
-            .messageDeduplicationId(runContext.render(deduplicationId))
+            .messageBody(toMessageBody())
+            .messageGroupId(groupId)
+            .messageDeduplicationId(deduplicationId)
             .delaySeconds(delaySeconds)
             .build();
     }
 
-    private String toMessageBody(RunContext runContext) throws IllegalVariableEvaluationException, JsonProcessingException {
+    private String toMessageBody() throws JsonProcessingException {
         if (data instanceof String s) {
-            return runContext.render(s);
+            return s;
         }
         return JacksonMapper.ofJson(false).writeValueAsString(data);
     }

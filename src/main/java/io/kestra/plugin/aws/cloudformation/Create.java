@@ -4,7 +4,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -18,8 +17,6 @@ import lombok.experimental.SuperBuilder;
 import software.amazon.awssdk.services.cloudformation.CloudFormationClient;
 import software.amazon.awssdk.services.cloudformation.model.*;
 import software.amazon.awssdk.services.cloudformation.waiters.CloudFormationWaiter;
-
-import static io.kestra.core.utils.Rethrow.throwFunction;
 
 @SuperBuilder
 @ToString
@@ -100,7 +97,7 @@ public class Create extends AbstractCloudFormation implements RunnableTask<Creat
                 updateRequestBuilder.templateBody(runContext.render(this.templateBody).as(String.class).orElse(null));
             }
             if (this.parameters != null) {
-                updateRequestBuilder.parameters(mapToParameters(runContext, runContext.render(this.parameters).asMap(String.class, String.class)));
+                updateRequestBuilder.parameters(mapToParameters(runContext.render(this.parameters).asMap(String.class, String.class)));
             }
 
             cfClient.updateStack(updateRequestBuilder.build());
@@ -113,7 +110,7 @@ public class Create extends AbstractCloudFormation implements RunnableTask<Creat
                 createRequestBuilder.templateBody(runContext.render(this.templateBody).as(String.class).orElse(null));
             }
             if (this.parameters != null) {
-                createRequestBuilder.parameters(mapToParameters(runContext, runContext.render(this.parameters).asMap(String.class, String.class)));
+                createRequestBuilder.parameters(mapToParameters(runContext.render(this.parameters).asMap(String.class, String.class)));
             }
 
             cfClient.createStack(createRequestBuilder.build());
@@ -152,18 +149,16 @@ public class Create extends AbstractCloudFormation implements RunnableTask<Creat
             .build();
     }
 
-    private List<Parameter> mapToParameters(RunContext runContext, Map<String, String> params) throws IllegalVariableEvaluationException {
+    private List<Parameter> mapToParameters(Map<String, String> params) {
         if (params == null) {
             return null;
         }
         return params.entrySet().stream()
             .map(
-                throwFunction(
-                    entry -> Parameter.builder()
-                        .parameterKey(entry.getKey())
-                        .parameterValue(runContext.render(entry.getValue()))
-                        .build()
-                )
+                entry -> Parameter.builder()
+                    .parameterKey(entry.getKey())
+                    .parameterValue(entry.getValue())
+                    .build()
             )
             .collect(Collectors.toList());
     }

@@ -5,6 +5,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -35,6 +36,8 @@ import lombok.experimental.SuperBuilder;
 import software.amazon.awssdk.services.kinesis.model.PutRecordsRequest;
 import software.amazon.awssdk.services.kinesis.model.PutRecordsRequestEntry;
 import software.amazon.awssdk.services.kinesis.model.PutRecordsResultEntry;
+
+import static io.kestra.core.utils.Rethrow.throwFunction;
 
 
 @SuperBuilder
@@ -182,7 +185,7 @@ public class PutRecords extends AbstractKinesis implements RunnableTask<PutRecor
             );
 
             var position = new int[] { 0 };
-            forEachRecord(runContext, record -> batcher.add(record, toEntry(runContext, record, position[0]++)));
+            forEachRecord(runContext, record -> batcher.add(record, toEntry(record, position[0]++)));
             batcher.flush();
         } catch (Exception e) {
             failure = e;
@@ -240,18 +243,20 @@ public class PutRecords extends AbstractKinesis implements RunnableTask<PutRecor
         throw new IllegalArgumentException("Either streamName or streamArn has to be set.");
     }
 
-    static PutRecordsRequestEntry toEntry(RunContext runContext, Record record, int position) throws IllegalVariableEvaluationException {
+    static PutRecordsRequestEntry toEntry(Record record, int position) {
         if (record.getData() == null) {
             throw new IllegalArgumentException("Record at position " + position + " has no data, set it on every record");
         }
-        var entry = record.toPutRecordsRequestEntry(runContext);
+        var entry = record.toPutRecordsRequestEntry();
         if (Strings.isNullOrEmpty(entry.partitionKey())) {
             throw new IllegalArgumentException("Record at position " + position + " has no partitionKey, set it on every record");
         }
         return entry;
     }
 
-    // Reads an ION file lazily so only the current request is held in memory; inline lists are already in the flow.
+    // Reads an ION file lazily so only the current request is held in memory, and its records are not rendered.
+    // Inline records are already in the flow: they are rendered here, once.
+    @SuppressWarnings("unchecked")
     private void forEachRecord(RunContext runContext, RecordConsumer consumer) throws Exception {
         if (records instanceof String uri) {
             var from = new URI(runContext.render(uri));
@@ -266,8 +271,11 @@ public class PutRecords extends AbstractKinesis implements RunnableTask<PutRecor
             return;
         }
 
-        if (records instanceof List) {
-            List<Record> list = MAPPER.convertValue(records, new TypeReference<>() {
+        if (records instanceof List<?> inline) {
+            var rendered = inline.stream()
+                .map(throwFunction(item -> item instanceof Map<?, ?> map ? runContext.render((Map<String, Object>) map) : item))
+                .toList();
+            List<Record> list = MAPPER.convertValue(rendered, new TypeReference<>() {
             });
             for (var record : list) {
                 consumer.accept(record);

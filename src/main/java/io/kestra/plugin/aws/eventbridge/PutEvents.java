@@ -6,6 +6,7 @@ import java.net.URISyntaxException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -197,7 +198,7 @@ public class PutEvents extends AbstractConnection implements RunnableTask<PutEve
     private PutEventsResponse putEvents(RunContext runContext, List<Entry> entryList) throws Exception {
         try (var eventBridgeClient = client(runContext)) {
             var requestEntries = entryList.stream()
-                .map(throwFunction(entry -> entry.toRequestEntry(runContext)))
+                .map(throwFunction(Entry::toRequestEntry))
                 .toList();
 
             var allResponseEntries = new ArrayList<PutEventsResultEntry>();
@@ -228,6 +229,7 @@ public class PutEvents extends AbstractConnection implements RunnableTask<PutEve
         return ConnectionUtils.configureSyncClient(clientConfig, EventBridgeClient.builder()).build();
     }
 
+    @SuppressWarnings("unchecked")
     private List<Entry> readEntryList(RunContext runContext, Object entries) throws IllegalVariableEvaluationException, URISyntaxException, IOException {
         if (entries instanceof String) {
             URI from = new URI(runContext.render((String) entries));
@@ -238,8 +240,12 @@ public class PutEvents extends AbstractConnection implements RunnableTask<PutEve
                 return FileSerde.readAll(inputStream, Entry.class)
                     .collectList().block();
             }
-        } else if (entries instanceof List) {
-            return MAPPER.convertValue(entries, new TypeReference<>() {
+        } else if (entries instanceof List<?> inline) {
+            // inline entries are rendered here, once; entries read from a file are not rendered
+            var rendered = inline.stream()
+                .map(throwFunction(item -> item instanceof Map<?, ?> map ? runContext.render((Map<String, Object>) map) : item))
+                .toList();
+            return MAPPER.convertValue(rendered, new TypeReference<>() {
             });
         }
 

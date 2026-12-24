@@ -1,8 +1,6 @@
 package io.kestra.plugin.aws.sns.model;
 
-import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.models.annotations.PluginProperty;
-import io.kestra.core.runners.RunContext;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -40,14 +38,15 @@ public class Message {
     @PluginProperty(dynamic = true, group = "advanced")
     private String structure;
 
-    public PublishRequest to(PublishRequest.Builder builder, RunContext runContext) throws IllegalVariableEvaluationException {
+    // Values are not rendered here: Data already renders inline messages, records read from a file are kept as is
+    public PublishRequest to(PublishRequest.Builder builder) {
         return builder
-            .message(runContext.render(data))
-            .messageGroupId(runContext.render(groupId))
-            .messageDeduplicationId(runContext.render(deduplicationId))
-            .subject(runContext.render(subject))
-            .phoneNumber(runContext.render(phoneNumber))
-            .messageStructure(runContext.render(structure))
+            .message(data)
+            .messageGroupId(groupId)
+            .messageDeduplicationId(deduplicationId)
+            .subject(subject)
+            .phoneNumber(phoneNumber)
+            .messageStructure(structure)
             .build();
     }
 }
