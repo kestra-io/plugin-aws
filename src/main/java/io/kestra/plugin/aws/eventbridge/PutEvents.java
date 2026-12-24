@@ -153,7 +153,8 @@ public class PutEvents extends AbstractConnection implements RunnableTask<PutEve
 
         List<Entry> entryList = readEntryList(runContext, entries);
 
-        PutEventsResponse putEventsResponse = putEvents(runContext, entryList);
+        // the output keeps the entries as written, the request gets the rendered ones
+        PutEventsResponse putEventsResponse = putEvents(runContext, renderInlineEntries(runContext, entryList));
 
         // Set metrics
         runContext.metric(Timer.of("eventbridge.put.events.duration", Duration.ofNanos(System.nanoTime() - start)));
@@ -229,7 +230,6 @@ public class PutEvents extends AbstractConnection implements RunnableTask<PutEve
         return ConnectionUtils.configureSyncClient(clientConfig, EventBridgeClient.builder()).build();
     }
 
-    @SuppressWarnings("unchecked")
     private List<Entry> readEntryList(RunContext runContext, Object entries) throws IllegalVariableEvaluationException, URISyntaxException, IOException {
         if (entries instanceof String) {
             URI from = new URI(runContext.render((String) entries));
@@ -240,16 +240,30 @@ public class PutEvents extends AbstractConnection implements RunnableTask<PutEve
                 return FileSerde.readAll(inputStream, Entry.class)
                     .collectList().block();
             }
-        } else if (entries instanceof List<?> inline) {
-            // inline entries are rendered here, once; entries read from a file are not rendered
-            var rendered = inline.stream()
-                .map(throwFunction(item -> item instanceof Map<?, ?> map ? runContext.render((Map<String, Object>) map) : item))
-                .toList();
-            return MAPPER.convertValue(rendered, new TypeReference<>() {
+        } else if (entries instanceof List) {
+            return MAPPER.convertValue(entries, new TypeReference<>() {
             });
         }
 
         throw new IllegalVariableEvaluationException("Invalid event type '" + entries.getClass() + "'");
+    }
+
+    // Inline entries are rendered here, once. Entries read from a file are not rendered.
+    @SuppressWarnings("unchecked")
+    private List<Entry> renderInlineEntries(RunContext runContext, List<Entry> entryList) throws IllegalVariableEvaluationException {
+        if (!(entries instanceof List<?> inline)) {
+            return entryList;
+        }
+
+        var rendered = new ArrayList<Entry>(entryList.size());
+        for (var i = 0; i < entryList.size(); i++) {
+            rendered.add(
+                inline.get(i) instanceof Map<?, ?> map
+                    ? MAPPER.convertValue(runContext.render((Map<String, Object>) map), Entry.class)
+                    : entryList.get(i)
+            );
+        }
+        return rendered;
     }
 
     @Builder

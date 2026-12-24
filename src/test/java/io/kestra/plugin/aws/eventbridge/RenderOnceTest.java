@@ -1,7 +1,9 @@
 package io.kestra.plugin.aws.eventbridge;
 
+import java.io.BufferedInputStream;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
+import java.net.URI;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +38,8 @@ class RenderOnceTest {
     @Inject
     private RunContextFactory runContextFactory;
 
+    private URI outputUri;
+
     @Test
     void recordsReadFromFileAreKeptAsText() throws Exception {
         var runContext = context();
@@ -57,6 +61,20 @@ class RenderOnceTest {
         entry.put("detail", "{{ vars.value }}");
 
         assertThat(send(context(), List.of(entry)), contains(String.join("|", EXPRESSION, EXPRESSION, EXPRESSION, EXPRESSION, EXPRESSION)));
+    }
+
+    @Test
+    void outputKeepsInlineEntriesAsWritten() throws Exception {
+        var runContext = context();
+
+        assertThat(send(runContext, List.of(entry("{{ vars.value }}"))), contains(expected(EXPRESSION)));
+
+        var written = readOutput(runContext).getFirst().getEntry();
+        assertThat(written.getEventBusName(), is("{{ vars.value }}"));
+        assertThat(written.getSource(), is("{{ vars.value }}"));
+        assertThat(written.getDetailType(), is("{{ vars.value }}"));
+        assertThat(written.getDetail(), is(Map.of("key", "{{ vars.value }}")));
+        assertThat(written.getResources(), contains("{{ vars.value }}"));
     }
 
     private static Map<String, Object> entry(String value) {
@@ -93,7 +111,7 @@ class RenderOnceTest {
                 .build()
         );
 
-        task.run(runContext);
+        outputUri = task.run(runContext).getUri();
 
         var captor = ArgumentCaptor.forClass(PutEventsRequest.class);
         verify(client).putEvents(captor.capture());
@@ -104,6 +122,12 @@ class RenderOnceTest {
                 )
             )
             .toList();
+    }
+
+    private List<PutEvents.OutputEntry> readOutput(RunContext runContext) throws Exception {
+        try (var input = new BufferedInputStream(runContext.storage().getFile(outputUri), FileSerde.BUFFER_SIZE)) {
+            return FileSerde.readAll(input, PutEvents.OutputEntry.class).collectList().block();
+        }
     }
 
     private RunContext context() {

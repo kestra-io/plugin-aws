@@ -37,8 +37,6 @@ import software.amazon.awssdk.services.kinesis.model.PutRecordsRequest;
 import software.amazon.awssdk.services.kinesis.model.PutRecordsRequestEntry;
 import software.amazon.awssdk.services.kinesis.model.PutRecordsResultEntry;
 
-import static io.kestra.core.utils.Rethrow.throwFunction;
-
 
 @SuperBuilder
 @ToString
@@ -185,7 +183,8 @@ public class PutRecords extends AbstractKinesis implements RunnableTask<PutRecor
             );
 
             var position = new int[] { 0 };
-            forEachRecord(runContext, record -> batcher.add(record, toEntry(record, position[0]++)));
+            // the output keeps the record as written, the request gets the rendered one
+            forEachRecord(runContext, (record, rendered) -> batcher.add(record, toEntry(rendered, position[0]++)));
             batcher.flush();
         } catch (Exception e) {
             failure = e;
@@ -255,7 +254,7 @@ public class PutRecords extends AbstractKinesis implements RunnableTask<PutRecor
     }
 
     // Reads an ION file lazily so only the current request is held in memory, and its records are not rendered.
-    // Inline records are already in the flow: they are rendered here, once.
+    // Inline records are rendered one at a time, so a rendering error keeps the results of the requests already sent.
     @SuppressWarnings("unchecked")
     private void forEachRecord(RunContext runContext, RecordConsumer consumer) throws Exception {
         if (records instanceof String uri) {
@@ -265,20 +264,21 @@ public class PutRecords extends AbstractKinesis implements RunnableTask<PutRecor
             }
             try (var inputStream = new BufferedInputStream(runContext.storage().getFile(from), FileSerde.BUFFER_SIZE)) {
                 for (var record : FileSerde.readAll(inputStream, Record.class).toIterable()) {
-                    consumer.accept(record);
+                    consumer.accept(record, record);
                 }
             }
             return;
         }
 
         if (records instanceof List<?> inline) {
-            var rendered = inline.stream()
-                .map(throwFunction(item -> item instanceof Map<?, ?> map ? runContext.render((Map<String, Object>) map) : item))
-                .toList();
-            List<Record> list = MAPPER.convertValue(rendered, new TypeReference<>() {
+            List<Record> list = MAPPER.convertValue(inline, new TypeReference<>() {
             });
-            for (var record : list) {
-                consumer.accept(record);
+            for (var i = 0; i < list.size(); i++) {
+                var record = list.get(i);
+                var rendered = inline.get(i) instanceof Map<?, ?> map
+                    ? MAPPER.convertValue(runContext.render((Map<String, Object>) map), Record.class)
+                    : record;
+                consumer.accept(record, rendered);
             }
             return;
         }
@@ -298,7 +298,7 @@ public class PutRecords extends AbstractKinesis implements RunnableTask<PutRecor
 
     @FunctionalInterface
     private interface RecordConsumer {
-        void accept(Record record) throws Exception;
+        void accept(Record record, Record rendered) throws Exception;
     }
 
     // Counts the results and keeps the first few failures, so the error message stays small for large inputs.
