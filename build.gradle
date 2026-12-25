@@ -219,6 +219,12 @@ jar {
 shadowJar {
     archiveClassifier.set(null)
     mergeServiceFiles()
+    dependencies {
+        // Always loaded from Kestra core by the plugin classloader, except epoll which core does not ship.
+        exclude { it.moduleGroup == 'io.netty' && it.moduleName != 'netty-transport-classes-epoll' }
+    }
+    // aws-crt natives for 32-bit platforms, which the Kestra images do not target.
+    exclude 'linux/armv6/**', 'linux/armv7/**', 'linux/x86_32/**', 'windows/x86_32/**'
 }
 
 
