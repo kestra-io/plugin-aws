@@ -225,7 +225,7 @@ public class AwsCLI extends AbstractConnection implements RunnableTask<ScriptOut
             .withWarningOnStdErr(true)
             .withDockerOptions(injectDefaults(getDocker()))
             .withTaskRunner(this.taskRunner)
-            .withContainerImage(this.containerImage)
+            .withContainerImage(runContext.render(this.containerImage))
             .withInterpreter(Property.ofValue(List.of("/bin/sh", "-c")))
             .withCommands(Property.ofValue(allCommands))
             .withEnv(this.getEnv(runContext))
