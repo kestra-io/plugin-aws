@@ -142,7 +142,7 @@ dependencies {
     // testcontainers
     testImplementation "org.testcontainers:testcontainers:2.0.5"
     testImplementation "org.testcontainers:testcontainers-junit-jupiter:2.0.5"
-    testImplementation "io.floci:testcontainers-floci-aws:2.18.1"
+    testImplementation "io.floci:testcontainers-floci-aws:2.19.0"
 }
 
 /**********************************************************************************************************************\
