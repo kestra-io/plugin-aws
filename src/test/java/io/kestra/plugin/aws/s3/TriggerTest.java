@@ -291,7 +291,7 @@ class TriggerTest extends AbstractTest {
         Map.Entry<ConditionContext, io.kestra.core.models.triggers.Trigger> context = TestsUtils.mockTrigger(runContextFactory, trigger);
 
         Optional<Execution> execution = trigger.evaluate(context.getKey(), context.getValue());
-        // When maxFiles exceeded, List returns first 3 files, so Trigger should fire
+        // Over maxFiles the trigger still fires, with 3 of the 5 files
         assertThat(execution.isPresent(), is(true));
     }
 
